@@ -24,6 +24,12 @@ architecture of [SWTOR on Mac](https://github.com/jdrly/swtor-on-mac):
   SwiftUI window, Settings, log collector and Sparkle updater. Players can install and run
   different SWG servers without being tied to one server's launcher or runtime
   ([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+- **Isolated per-server instances and Link Existing Folder:** Each SWG server gets its own isolated
+  Wine prefix, shader caches and versioned JSON metadata (`instance.json`) kept separate from game
+  files so prefixes can be reset or rebuilt across engine upgrades; players can add servers via a
+  Windows installer or link an existing game folder (including an SWGL on Mac install) without
+  moving or modifying it
+  ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 - **Both d9mt and Mullion graphics drivers:** SWG servers span DirectX 9 and DirectX 12 clients.
   SWG on Mac translates Direct3D 9 to Metal with [d9mt](https://github.com/jdrly/d9mt) and
   Direct3D 10/11/12 to Metal with [Mullion](https://github.com/jdrly/mullion), keeping both

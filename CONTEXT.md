@@ -28,10 +28,36 @@ A server's Star Wars Galaxies Windows executable (commonly `SwgClient_r.exe` or 
 ([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
 _Avoid_: "the game" when the server launcher could be meant.
 
-**Server instance** _(Open — exact naming and on-disk layout to be decided)_
-One installed SWG server managed by SWG on Mac: its game folder, Wine prefix (or shared prefix
-strategy), chosen graphics driver (d9mt or Mullion), launcher entry point and per-server settings
-([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+**Server instance**
+One SWG server managed by SWG on Mac: its versioned metadata (`instance.json`), managed or linked
+game folder, isolated Wine prefix, chosen graphics driver (d9mt or Mullion), server launcher (and
+optional direct game client) entry point, per-server settings and isolated shader caches
+([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md),
+[ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Game folder**
+The directory holding an SWG server's game files, exposed inside its Wine prefix as drive `S:\`. A
+*managed game folder* lives inside SWG on Mac's server instance directory (`Run Installer`); a
+*linked game folder* is an external directory owned by the player or another app such as SWGL on Mac
+(`Link Existing Folder`) that SWG on Mac never moves, copies or deletes
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Direct game client**
+An optional launch entry point in a server instance that starts a server's game client executable
+directly instead of going through its server launcher
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Run Installer**
+The flow that creates a new server instance (with an isolated prefix and managed game folder) and
+runs a player-supplied Windows installer `.exe` inside it, or re-runs an installer inside an
+existing server instance's prefix
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Link Existing Folder**
+The onboarding flow that creates a new server instance backed by an existing external game folder
+(including an SWGL on Mac `Game` folder) without moving, copying or modifying the original install
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+_Avoid_: "import" when it implies copying or moving game files.
 
 ## SWG on Mac's side
 
@@ -48,9 +74,11 @@ macOS 26+, with native arm64 Wine + FEX planned for macOS 27+ once upstream arm6
 land ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)).
 
 **Prefix**
-A Wine prefix (`WINEPREFIX`) hosting a server's Windows environment, registry settings, D3DX DLLs
-and graphics driver overrides. Whether each server instance gets its own prefix by default is
-_Open_.
+An isolated per-server-instance Wine prefix (`WINEPREFIX`) hosting one SWG server's Windows
+environment, registry settings, D3DX DLLs and graphics driver overrides, stored separately from
+game files and metadata so it can be reset or rebuilt across engine transitions
+([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md),
+[ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
 **d9mt**
 The Direct3D 9 to Metal graphics driver, Jan Drlý's fork of neo773's d9mt-v2,
@@ -87,8 +115,9 @@ session at some performance cost; off by default in release builds.
 info, with account names, passwords, emails, usernames and serial numbers stripped or redacted.
 
 **Sandbox**
-An isolated test run where all paths (app support, prefixes, logs, caches) live under a temporary
-root directory so tests never touch a real install.
+An isolated test run (`SWG_ON_MAC_ROOT`) where all paths (app support, prefixes, logs, caches and
+per-user temp/cache directories) live under a temporary root directory so tests never touch a real
+install ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
 ## Releases
 
@@ -106,8 +135,6 @@ _Avoid_: "update server".
 
 ## Open
 
-- Server instance model: isolated prefix per server vs shared prefix, preset definitions vs
-  generic "add any Windows installer / folder" flow.
 - Server launcher runtime requirements (for example WebView2 for Tauri launchers like Infinity
   Launcher, or JavaFX for SWG Legends) and anti-cheat compatibility (for example Infinity's
   `sentinel-injector.exe` / `sentinel_anticheat.dll`).
