@@ -48,8 +48,9 @@ directly instead of going through its server launcher
 ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
 **Run Installer**
-The onboarding flow that creates a new server instance (with an isolated prefix and managed game
-folder) and runs a player-supplied Windows installer `.exe` inside it
+The flow that creates a new server instance (with an isolated prefix and managed game folder) and
+runs a player-supplied Windows installer `.exe` inside it, or re-runs an installer inside an
+existing server instance's prefix
 ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
 **Link Existing Folder**

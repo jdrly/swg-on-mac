@@ -171,8 +171,13 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
   reset, and remove operation through `src/swg.sh`.
 - **Per-target locking and atomic writes:** `src/swg.sh` acquires an atomic lock directory
   (`mkdir "$SWG_APP_SUPPORT/servers/<id>/.lock"` for server mutations;
-  `mkdir "$SWG_APP_SUPPORT/.app.lock"` for `app.json`), reads the existing file under the lock, and
-  writes updates atomically via a sibling temp file in the same directory followed by `mv`.
+  `mkdir "$SWG_APP_SUPPORT/.app.lock"` for `app.json`), writes the owner's PID inside the lock
+  directory (`pid`), reads the existing file under the lock, and writes updates atomically via a
+  sibling temp file in the same directory followed by `mv`. If a lock directory is left behind after a
+  crash or force-quit (the recorded PID is no longer alive per `kill -0`), the backend reclaims the
+  stale lock before proceeding. When creating a new server instance, `src/swg.sh` reserves the slug
+  `id` atomically via `mkdir "$SWG_APP_SUPPORT/servers/<id>"` (retrying with `-2`, `-3`, … on
+  `EEXIST`) so concurrent Add Server requests cannot claim the same slug.
 - **No silent overwrites:** Readers reject unreadable files or an unsupported `schemaVersion > 1`
   with a clear error rather than overwriting user metadata with defaults.
 - **Shell JSON tooling and no JSON `null`:** On macOS, `src/swg.sh` uses Apple's built-in `plutil`
@@ -193,7 +198,7 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
 | `id` | string | yes | derived | Stable filesystem-safe slug matching the directory name (`^[a-z0-9][a-z0-9-]{0,63}$`). Derived from `displayName` by lowercasing ASCII `[a-z0-9]` runs joined by `-` (falling back to `"server"` if none exist), truncated to at most 60 characters before appending `-2`, `-3`, … on collision. Never changes on rename. |
 | `displayName` | string | yes | — | Non-empty display name shown in the server list, main window, and Settings scope header. |
 | `source` | string | yes | — | Onboarding origin: `"installer"` (managed `$SWG_APP_SUPPORT/servers/<id>/game/`) or `"linked"` (external folder not owned by SWG on Mac). |
-| `gamePath` | string | yes if `source == "linked"`, no if `source == "installer"` | derived for `"installer"` | Absolute POSIX path to the server's game directory. Required for `"linked"`. Omitted for `"installer"` unless customized, in which case it resolves dynamically to `$SWG_APP_SUPPORT/servers/<id>/game` (staying valid if a sandbox root moves or the macOS username changes). |
+| `gamePath` | string | yes if `source == "linked"`, forbidden if `source == "installer"` | derived for `"installer"` | Absolute POSIX path to the external game directory (required when `source == "linked"`). Forbidden when `source == "installer"`, where the managed game directory is always derived dynamically as `$SWG_APP_SUPPORT/servers/<id>/game` (staying valid if a sandbox root moves or the macOS username changes). |
 | `launcher` | object | yes | `{ "arguments": [] }` | Launcher entry-point configuration (`executable`, `arguments`, optional `workingDirectory`). |
 | `launcher.executable` | string | no | omitted | Launcher `.exe` path: POSIX path relative to the resolved game folder (no leading `/` or `..`, resolved under `S:\`), or `C:/...` Windows path inside `prefix/drive_c/`. |
 | `launcher.arguments` | string[] | yes | `[]` | Command-line arguments passed to `launcher.executable`. |
