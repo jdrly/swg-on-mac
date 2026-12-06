@@ -40,9 +40,12 @@ The native SwiftUI macOS application (modeled after SWTOR on Mac's `src/native/`
 window, server management, Settings, Collect Logs and Sparkle updates
 ([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
 
-**Engine** _(Open — x86_64 CrossOver 26.3 baseline vs arm64 Wine + FEX target to be decided)_
+**Engine**
 The Wine runtime that runs Windows server launchers and game clients, plus SWG on Mac's patched
-Wine Mac driver (`winemac.so`, `winemac.drv`) and `ntdll` fixes where needed.
+Wine Mac driver (`winemac.so`, `winemac.drv`) and `ntdll` fixes where needed. Launches on the
+CrossOver 26.3 x86_64 WoW64 engine (`cx-26.3.0-8`, with `x87sidecar`) under Rosetta to support
+macOS 26+, with native arm64 Wine + FEX planned for macOS 27+ once upstream arm64 Wine patches
+land ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)).
 
 **Prefix**
 A Wine prefix (`WINEPREFIX`) hosting a server's Windows environment, registry settings, D3DX DLLs
@@ -103,11 +106,11 @@ _Avoid_: "update server".
 
 ## Open
 
-- Wine engine architecture choice: CrossOver 26.3 (`cx-26.3.0-8`, x86_64 WoW64 under Rosetta, as
-  in `swgl-on-mac` and `swtor-on-mac`) vs arm64 Wine + FEX (as in `nw-on-mac` and `swgl-on-mac`
-  ADR 0003 for macOS 28 Rosetta sunset), and 32-bit SWG client support across both.
 - Server instance model: isolated prefix per server vs shared prefix, preset definitions vs
   generic "add any Windows installer / folder" flow.
 - Server launcher runtime requirements (for example WebView2 for Tauri launchers like Infinity
   Launcher, or JavaFX for SWG Legends) and anti-cheat compatibility (for example Infinity's
   `sentinel-injector.exe` / `sentinel_anticheat.dll`).
+- Performance and compatibility of 32-bit SWG clients on FEX WoW64 (`xtajit.dll`) when the
+  macOS 27+ arm64 Wine + FEX transition begins
+  ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)).

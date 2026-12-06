@@ -50,7 +50,8 @@ Both drivers translate directly to Metal; SWG on Mac does not default to D3DMeta
 
 ## Open questions
 
-- Which architecture(s) of d9mt and Mullion must be bundled (x86_64/i386 WoW64 for CrossOver 26.3
-  under Rosetta vs ARM64X/ARM64EC for arm64 Wine + FEX), depending on the chosen Wine engine.
 - Exact renderer/API used by each test server's game client (SWG Restoration, SWG Infinity) once
   installed and observed on the Mac.
+- Driver architectures follow [ADR 0003](0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md):
+  x86/x86_64 initially for macOS 26+ (Rosetta), then ARM64EC (`d9mt`) and ARM64X (`Mullion`) for
+  macOS 27+ once arm64 Wine + FEX lands.
