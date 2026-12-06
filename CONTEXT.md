@@ -1,0 +1,113 @@
+# SWG on Mac domain context
+
+The glossary of SWG on Mac, the universal macOS app that runs Star Wars Galaxies community server
+launchers and game clients on Apple Silicon Macs with d9mt and Mullion. Use these terms in issues,
+pull requests, code, log lines, the app's text and release notes.
+
+This glossary defines **language, not implementation**. ADRs in [`docs/adr/`](docs/adr/index.md)
+own the decisions, and the README describes the behaviour in detail. If a term you need is missing,
+add it here in the same pull request and say so in the PR description. Every definition names its
+source; what is not decided is marked _Open_.
+
+## Servers and clients
+
+**SWG server**
+A community-run Star Wars Galaxies server (for example SWG Legends, SWG Restoration, SWG Infinity).
+SWG on Mac is server-agnostic and never ships or modifies a server's launcher, client or game
+assets ([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+_Avoid_: "SWG" alone when a specific server is meant.
+
+**Server launcher**
+An SWG server's own Windows (or cross-platform) installer, patcher and login app (for example
+SWG Restoration Launcher, Infinity Launcher, or SWG Legends Launcher). Different servers use
+different runtimes (NSIS web installers, Tauri/WebView2, Electron, JavaFX, .NET).
+
+**Game client**
+A server's Star Wars Galaxies Windows executable (commonly `SwgClient_r.exe` or a server-specific
+32-bit or 64-bit build), drawing with DirectX 9 or DirectX 12 depending on the server
+([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
+_Avoid_: "the game" when the server launcher could be meant.
+
+**Server instance** _(Open — exact naming and on-disk layout to be decided)_
+One installed SWG server managed by SWG on Mac: its game folder, Wine prefix (or shared prefix
+strategy), chosen graphics driver (d9mt or Mullion), launcher entry point and per-server settings
+([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+
+## SWG on Mac's side
+
+**SWG on Mac app**
+The native SwiftUI macOS application (modeled after SWTOR on Mac's `src/native/`), owning the main
+window, server management, Settings, Collect Logs and Sparkle updates
+([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+
+**Engine** _(Open — x86_64 CrossOver 26.3 baseline vs arm64 Wine + FEX target to be decided)_
+The Wine runtime that runs Windows server launchers and game clients, plus SWG on Mac's patched
+Wine Mac driver (`winemac.so`, `winemac.drv`) and `ntdll` fixes where needed.
+
+**Prefix**
+A Wine prefix (`WINEPREFIX`) hosting a server's Windows environment, registry settings, D3DX DLLs
+and graphics driver overrides. Whether each server instance gets its own prefix by default is
+_Open_.
+
+**d9mt**
+The Direct3D 9 to Metal graphics driver, Jan Drlý's fork of neo773's d9mt-v2,
+[`jdrly/d9mt`](https://github.com/jdrly/d9mt), used for DirectX 9 SWG clients
+([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
+
+**Mullion**
+The Direct3D 10, 11 and 12 to Metal graphics driver, [`jdrly/mullion`](https://github.com/jdrly/mullion)
+(fork of `dttdrv/mullion`), used for DirectX 12 SWG clients and bundled/signed inside the app
+bundle following SWTOR on Mac's model
+([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
+_Avoid_: "DXMT" for Mullion (DXMT is what Mullion builds on, not Mullion itself).
+
+**D3DX**
+Microsoft's Direct3D 9 helper library (such as `d3dx9_31.dll`), required by DirectX 9 SWG clients
+to compile HLSL shaders that Wine's builtin rejects. Downloaded on demand from Microsoft /
+winetricks mirror at runtime rather than redistributed in the app, as in SWGL on Mac.
+
+**Game Mode bundle**
+A minimal `.app` bundle with `LSSupportsGameMode` assembled at run time around the engine loader so
+macOS activates Game Mode for the game client (inherited from SWGL on Mac and SWTOR on Mac).
+
+**Raw mouse-look**
+While the game hides the pointer to turn the camera, the patched Wine Mac driver delivers mouse
+deltas from `GCMouse` on a dedicated input thread and keeps the macOS pointer frozen, avoiding
+cursor-warp stutter (inherited from SWGL on Mac and SWTOR on Mac).
+
+**Debug Logging**
+The troubleshooting setting that enables detailed Wine, d9mt and Mullion diagnostics for the next
+session at some performance cost; off by default in release builds.
+
+**Collect Logs**
+*SWG on Mac > Collect Logs…*: a sanitized zip archive of app, Wine and driver logs plus system
+info, with account names, passwords, emails, usernames and serial numbers stripped or redacted.
+
+**Sandbox**
+An isolated test run where all paths (app support, prefixes, logs, caches) live under a temporary
+root directory so tests never touch a real install.
+
+## Releases
+
+**Release**
+A signed, notarized version `X.Y.Z` on GitHub Releases, offered as an update through the Sparkle
+feed.
+
+**Development build**
+A test build `X.Y.Z-dev.N`, published only as a GitHub pre-release, never in the Sparkle feed.
+_Avoid_: "beta", "nightly".
+
+**Feed**
+`appcast.xml` on the latest GitHub release, signed with Sparkle's EdDSA key.
+_Avoid_: "update server".
+
+## Open
+
+- Wine engine architecture choice: CrossOver 26.3 (`cx-26.3.0-8`, x86_64 WoW64 under Rosetta, as
+  in `swgl-on-mac` and `swtor-on-mac`) vs arm64 Wine + FEX (as in `nw-on-mac` and `swgl-on-mac`
+  ADR 0003 for macOS 28 Rosetta sunset), and 32-bit SWG client support across both.
+- Server instance model: isolated prefix per server vs shared prefix, preset definitions vs
+  generic "add any Windows installer / folder" flow.
+- Server launcher runtime requirements (for example WebView2 for Tauri launchers like Infinity
+  Launcher, or JavaFX for SWG Legends) and anti-cheat compatibility (for example Infinity's
+  `sentinel-injector.exe` / `sentinel_anticheat.dll`).

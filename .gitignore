@@ -1,0 +1,6 @@
+# Build outputs, caches and local runtime/test files
+/dist/
+/release/
+/.cache/
+/work/
+.DS_Store

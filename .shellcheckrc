@@ -1,0 +1,3 @@
+# Every script here is bash (macOS's /bin/bash 3.2 at run time).
+shell=bash
+disable=SC1090,SC2174

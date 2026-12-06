@@ -1,0 +1,8 @@
+# Architecture Decision Records
+
+| ADR | Status | Date | Decision |
+| --- | --- | --- | --- |
+| [0001](0001-universal-swiftui-app-over-single-server-wrapper.md) | accepted | 2026-12-06 | Ship an own native SwiftUI app (modeled after SWTOR on Mac) that works universally across SWG servers |
+| [0002](0002-d9mt-and-mullion-graphics-drivers.md) | accepted | 2026-12-06 | Support both d9mt (Direct3D 9) and Mullion (Direct3D 12) direct-to-Metal graphics drivers |
+
+Use [0000-template.md](0000-template.md) for new ADRs. This table is the status source of truth.

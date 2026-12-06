@@ -1,0 +1,61 @@
+# SWG on Mac
+
+A universal native macOS app for playing Star Wars Galaxies community servers on Apple Silicon
+Macs.
+
+> **SWG on Mac is an unofficial community project.** It is not made, endorsed or supported by any
+> Star Wars Galaxies community server team, Daybreak, Lucasfilm or Disney. It does not ship or
+> modify any server's launcher, game client or game assets.
+
+## Status
+
+**Initial repository preparation (2026-12-06).** The app, scripts and bundled drivers are not
+implemented here yet. This repository currently holds the architectural decisions, domain glossary,
+agent guidance and initial static findings for the first two test servers.
+
+## Design overview
+
+SWG on Mac combines the SWG foundation from
+[SWGL on Mac](https://github.com/jdrly/swgl-on-mac) with the native SwiftUI app and dual-driver
+architecture of [SWTOR on Mac](https://github.com/jdrly/swtor-on-mac):
+
+- **Own native macOS app (universal across servers):** Unlike SWGL on Mac — which wrapped SWG
+  Legends' Java launcher directly and locked the app to one server — SWG on Mac has its own
+  SwiftUI window, Settings, log collector and Sparkle updater. Players can install and run
+  different SWG servers without being tied to one server's launcher or runtime
+  ([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md)).
+- **Both d9mt and Mullion graphics drivers:** SWG servers span DirectX 9 and DirectX 12 clients.
+  SWG on Mac translates Direct3D 9 to Metal with [d9mt](https://github.com/jdrly/d9mt) and
+  Direct3D 10/11/12 to Metal with [Mullion](https://github.com/jdrly/mullion), keeping both
+  drivers direct-to-Metal without D3DMetal or Vulkan translation layers
+  ([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
+- **SWG compatibility baseline from SWGL on Mac:** Wine engine and prefix management, Microsoft
+  `d3dx9_31.dll` handling for DirectX 9 shader compilation, patched Wine Mac driver (`GCMouse`
+  raw mouse-look, physical keyboard option, native fullscreen), macOS Game Mode bundle and
+  redacted Collect Logs.
+
+## Initial test servers
+
+Two requested SWG servers are staged locally in gitignored `work/test-servers/` on `jd-ai-server`
+for initial compatibility analysis (never committed to git):
+
+1. **SWG Restoration** (`SWG Restoration Install (1).exe`, v4.1.2 — NSIS-3 web installer)
+2. **SWG Infinity** (`Infinity-Launcher-Setup.exe`, v0.2.101 — NSIS-3 Tauri installer with
+   Sentinel anti-cheat components)
+
+See [docs/TEST-SERVERS.md](docs/TEST-SERVERS.md) for verified static metadata and open Mac-side
+checks.
+
+## Documentation
+
+- [AGENTS.md](AGENTS.md): repository rules and reference repos.
+- [CONTEXT.md](CONTEXT.md): domain glossary.
+- [docs/adr/index.md](docs/adr/index.md): Architecture Decision Records.
+- [docs/TEST-SERVERS.md](docs/TEST-SERVERS.md): static inspection notes and Mac verification
+  checklist for the initial test servers.
+- [CONTRIBUTING.md](CONTRIBUTING.md): workflow, branches, commits and code review standards.
+
+## License
+
+The code in this repository is under the [zlib license](LICENSE). Any Wine patches added under
+`patches/` modify Wine and stay under Wine's LGPL-2.1-or-later.
