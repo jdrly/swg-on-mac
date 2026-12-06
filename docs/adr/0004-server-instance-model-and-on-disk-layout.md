@@ -20,8 +20,8 @@ arm64 Wine + FEX from macOS 27+, which requires decoupling game files and user s
 engine-bound Wine prefixes so prefixes can be rebuilt cleanly across architecture transitions.
 
 Initial static inspection of the first two test servers ([`docs/TEST-SERVERS.md`](../TEST-SERVERS.md))
-confirmed heterogeneous Windows stacks — SWG Restoration distributes an NSIS-3 web installer, while
-SWG Infinity distributes an NSIS-3 Tauri installer (WebView2 plus Sentinel anti-cheat components) —
+confirmed heterogeneous Windows stacks: SWG Restoration distributes an NSIS-3 web installer, while
+SWG Infinity distributes an NSIS-3 Tauri installer (WebView2 plus Sentinel anti-cheat components),
 alongside existing SWG Legends players migrating from `jdrly/swgl-on-mac`
 (`~/Library/Application Support/SWGLonMac/Game`). Both the shell backend (`src/swg.sh`, #4) and the
 native SwiftUI app (`src/native/`, #6, matching `docs/design/swgonmac.pen`) require a single,
@@ -34,12 +34,15 @@ versioned on-disk layout and metadata contract before implementation begins.
 Every SWG server added to SWG on Mac is stored as an independent **server instance** with its own
 isolated Wine prefix (`WINEPREFIX`), registry state, D3DX DLLs (`d3dx9_31.dll` for DirectX 9),
 server launcher runtime dependencies (WebView2, JavaFX, .NET, Visual C++ runtimes), graphics driver
-selection (`d9mt` or `mullion`), and shader caches.
+selection (`d9mt` or `mullion`), and per-server shader caches.
 
-No two server instances share a Wine prefix or shader cache directory in v0.1. Changing one server's
-graphics driver, installing a launcher runtime, or resetting a broken prefix never affects any other
-server instance. The patched Wine engine and cached runtime downloads are stored once at the app
-level and shared across all server instances.
+`"isolated"` is the default and only prefix mode implemented in v0.1. No two server instances share
+a Wine prefix or shader cache directory. Changing one server's graphics driver, installing a
+launcher runtime, or resetting a broken prefix never affects any other server instance. The patched
+Wine engine and cached runtime downloads are stored once at the app level and shared across all
+server instances. In `docs/design/swgonmac.pen` (`Sheet — Add Server`), the *Isolated Wine prefix*
+row is fixed on (informational, not toggleable off) for v0.1; updating the design sheet accordingly
+is tracked for #6.
 
 ### 2. Engine-agnostic on-disk layout and sandbox override
 
@@ -48,20 +51,25 @@ Standard macOS roots under `$HOME`:
 - **App support (`$SWG_APP_SUPPORT`):** `~/Library/Application Support/SWG on Mac/`
 - **Caches (`$SWG_CACHES`):** `~/Library/Caches/SWG on Mac/`
 - **Logs (`$SWG_LOGS`):** `~/Library/Logs/SWG on Mac/`
+- **Per-user temp and cache (`$USER_TMP`, `$USER_CACHE`):** `getconf DARWIN_USER_TEMP_DIR` and
+  `getconf DARWIN_USER_CACHE_DIR`
 
 ```text
 ~/Library/Application Support/SWG on Mac/
 ├── app.json                          # App-level state (schemaVersion, activeServerId, checkForUpdates)
+├── .app.lock/                        # Atomic lock directory serializing writes to app.json
 ├── engines/
 │   └── <engine-id>/                  # Shared unpacked & patched Wine engine (e.g. cx-26.3.0-8-x86_64)
 │       └── .engine-stamp             # Engine archive & patch verification marker
-├── gamemode/                         # Assembled Game Mode .app bundle around the active engine loader
+├── gamemode/
+│   └── <engine-id>/                  # Assembled Game Mode .app bundle around that engine's loader
 └── servers/
     └── <instance-id>/                # One directory per server instance (lowercase kebab-case slug)
+        ├── .lock/                    # Atomic lock directory serializing writes for this server
         ├── instance.json             # Canonical per-server metadata & settings (versioned JSON)
         ├── game/                     # Managed game directory (created for source="installer" only)
         ├── prefix/                   # Isolated Wine prefix (WINEPREFIX); engine-bound, rebuildable
-        │   ├── .engine-stamp         # Stamp of engineId, engineArch, driverApplied, and D3DX state
+        │   ├── .engine-stamp         # Authoritative physical prefix state (key=value lines)
         │   └── dosdevices/
         │       └── s: -> <gamePath>  # Symlink to managed game/ or external linked folder
         └── runtime/                  # Generated per-launch files derived from instance.json (env, d9mt.conf)
@@ -79,74 +87,115 @@ Standard macOS roots under `$HOME`:
     └── <instance-id>/                # Per-server Wine, launcher, game client, d9mt and Mullion logs
 ```
 
-Regenerable downloads and per-server shader caches live under `~/Library/Caches/SWG on Mac/`
-(excluded from Time Machine backups and matching macOS, SWGL on Mac and SWTOR on Mac conventions),
-while persistent engines, server metadata, managed game folders and prefixes live under
-`~/Library/Application Support/SWG on Mac/`.
+Regenerable downloads and per-server shader caches live under `$SWG_CACHES` (excluded from Time
+Machine backups and matching macOS, SWGL on Mac and SWTOR on Mac conventions), while persistent
+engines, server metadata, managed game folders and prefixes live under `$SWG_APP_SUPPORT`.
+
+**Per-server shader cache isolation:** At launch, `servers/<id>/runtime/env` routes each driver's
+caches to `$SWG_CACHES/shaders/<id>/` using verified driver environment variables:
+
+- `d9mt`: `D9MT_AIR_CACHE="$SWG_CACHES/shaders/<id>/d9mt/air-cache.sqlite3"`,
+  `D9MT_PSO_ARCHIVE_DIR="$SWG_CACHES/shaders/<id>/d9mt/pso"`, and
+  `D9MT_STATE_CACHE="$SWG_CACHES/shaders/<id>/d9mt/state"`.
+- `Mullion`: `MULLION_SHADER_CACHE_PATH="$SWG_CACHES/shaders/<id>/mullion"`.
 
 **Sandbox override root (`SWG_ON_MAC_ROOT`):** When `SWG_ON_MAC_ROOT` is set (required to be an
 absolute POSIX path, mirroring `SWTOR_ON_MAC_ROOT`), all paths redirect inside that directory:
 
-- `H="$SWG_ON_MAC_ROOT/home"` (so app support, caches and logs resolve under `$H/Library/...`)
+- `H="$SWG_ON_MAC_ROOT/home"` (so `$SWG_APP_SUPPORT`, `$SWG_CACHES`, and `$SWG_LOGS` resolve under
+  `$H/Library/...`)
 - `USER_TMP="$SWG_ON_MAC_ROOT/usertmp"`
 - `USER_CACHE="$SWG_ON_MAC_ROOT/usercache"`
+- Every Wine invocation in sandbox mode exports `HOME="$H"` so `wineboot` shell-folder symlinks and
+  Wine's `Z:` drive mappings stay inside `$SWG_ON_MAC_ROOT` and never reach the real `$HOME`.
 
-No command or test running with `SWG_ON_MAC_ROOT` ever reads or writes `~/Library/...` or a real
+No command or test running with `SWG_ON_MAC_ROOT` reads or writes `~/Library/...` or a real
 installation.
 
-**Engine-agnostic separation and prefix rebuilds (ADR 0003):**
+**Engine-agnostic separation, prefix stamp, and safe prefix rebuilds (ADR 0003):**
 
-- `engines/<engine-id>/` keys each unpacked engine by ID and architecture (for example
-  `cx-26.3.0-8-x86_64` initially, and a separate arm64 Wine + FEX ID from macOS 27+), allowing
-  engine upgrades and architecture transitions without overwriting an active engine in place.
-- Each server instance exposes its `gamePath` (either `servers/<id>/game/` or an external linked
-  folder) inside Wine as drive `S:\` via `prefix/dosdevices/s:`, keeping game data outside
-  `prefix/drive_c/`.
-- `prefix/.engine-stamp` is a lightweight marker inside `prefix/` recording the `engineId` and
-  `engineArch` of that physical directory, while `instance.json`'s `prefix` object is the canonical
-  metadata record. If `prefix/` or `prefix/.engine-stamp` is missing, or if `prefix/.engine-stamp`
-  disagrees with `instance.json`'s `prefix` or the active engine, the backend treats the prefix as
-  uninitialized or stale and initializes or rebuilds it before launch.
-- `Reset Wine Prefix` (*Settings → Troubleshooting → Reset Prefix…*) and macOS 27+ engine migration
-  delete and recreate only `servers/<id>/prefix/`, clear `caches/shaders/<id>/`, regenerate
-  `servers/<id>/runtime/` from `instance.json`, re-establish the `s:` symlink, and update the
-  prefix stamp. Neither `servers/<id>/game/`, any external linked folder, nor `instance.json` is
-  modified.
-- If a server's Windows installer placed launcher binaries inside `prefix/drive_c/` (for example
-  `%LOCALAPPDATA%` for a per-user Tauri/NSIS installer) rather than `S:\`, resetting or migrating
-  the prefix removes those `drive_c/` launcher files while keeping `gamePath` and `instance.json`
-  intact; the user can re-run *Run Installer…* on the same server instance to restore the launcher.
+- `engines/<engine-id>/` and `gamemode/<engine-id>/` key each unpacked engine and Game Mode bundle
+  by ID and architecture (for example `cx-26.3.0-8-x86_64` initially, and a separate arm64 Wine +
+  FEX ID from macOS 27+), allowing engine upgrades and architecture transitions without overwriting
+  an active engine in place.
+- Each server instance exposes its game folder (either `$SWG_APP_SUPPORT/servers/<id>/game/` or an
+  external linked folder) inside Wine as drive `S:\` via `prefix/dosdevices/s:`, keeping game data
+  outside `prefix/drive_c/`.
+- **`prefix/.engine-stamp` is the sole authoritative record of the physical prefix's state.** It
+  uses plain `key=value` lines readable directly by macOS `/bin/bash` 3.2:
+  ```ini
+  engine_id=cx-26.3.0-8-x86_64
+  engine_arch=x86_64
+  driver_applied=mullion
+  d3dx_installed=false
+  updated_at=2026-12-07T00:00:00Z
+  ```
+  The `prefix` object inside `instance.json` mirrors these values as a display cache written only by
+  `src/swg.sh`; a mismatch between `instance.json` and `prefix/.engine-stamp` never triggers prefix
+  deletion.
+- **No silent prefix deletion:**
+  - `src/swg.sh` initializes `prefix/` automatically only when `servers/<id>/prefix/` does not exist.
+  - If `prefix/` exists and `engine_id`/`engine_arch` match the active engine, any driver or D3DX
+    change (or a missing/stale `driver_applied` or `d3dx_installed` field) is repaired in place by
+    re-applying DLL overrides, installing `d3dx9_31.dll` if needed, regenerating `runtime/`, and
+    updating `prefix/.engine-stamp` without deleting `prefix/`.
+  - If `prefix/` exists without a valid `.engine-stamp`, or if `engine_id`/`engine_arch` differs
+    from the active engine (for example an engine upgrade or the macOS 27+ x86_64 → arm64 Wine + FEX
+    transition), the backend never deletes `prefix/` automatically. It reports the mismatch and
+    requires explicit user confirmation before rebuilding or migrating `prefix/`.
+- **Protecting game files on Reset Wine Prefix and migration:**
+  - *Reset Wine Prefix* (*Settings → Troubleshooting → Reset Prefix…*) and confirmed engine migration
+    always check whether any discovered game data or configured `launcher.executable` /
+    `directClient.executable` lives inside `prefix/drive_c/` instead of `servers/<id>/game/` or a
+    linked folder.
+  - When all game files live in `servers/<id>/game/` (or the external linked folder), reset/migration
+    deletes and recreates only `servers/<id>/prefix/`, clears `$SWG_CACHES/shaders/<id>/`,
+    regenerates `servers/<id>/runtime/` from `instance.json`, re-establishes `prefix/dosdevices/s:`,
+    and writes a fresh `prefix/.engine-stamp`. Neither `servers/<id>/game/`, any external linked
+    folder, nor `instance.json` is modified.
+  - When a server installer placed game files or launcher binaries inside `prefix/drive_c/` (common
+    for NSIS/Tauri installers that default to `C:\Program Files` or `%LOCALAPPDATA%`), reset or
+    migration warns the user explicitly before confirmation, naming what lives inside `drive_c/`
+    that will be removed (or moves a self-contained game directory out of `drive_c/` into
+    `servers/<id>/game/` if the user opts to preserve it) so game files are never deleted silently.
 
 ### 3. Versioned JSON metadata schemas (`instance.json` and `app.json`)
 
 Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
 
-**Serialization and safety rules:**
+**Single-writer, locking, and JSON tooling rules:**
 
-- All writes to `instance.json` and `app.json` are atomic (write to a sibling temp file in the same
-  directory, then `mv`/rename).
-- Readers reject unreadable files or an unsupported `schemaVersion > 1` with a clear error rather
-  than silently overwriting metadata with defaults.
-- Optional fields are omitted by writers when unset (rather than emitting JSON `null`) so files stay
-  cleanly compatible with Swift `Codable`, `jq`/`python3`, and macOS's built-in `plutil`. Readers
-  accept both omitted keys and JSON `null` for optional fields.
-- `instance.json` is the single source of truth for per-server settings; `servers/<id>/runtime/` is
-  strictly derived from it.
-- Both `settings.graphics.d9mt` and `settings.graphics.mullion` objects are always retained in
-  `instance.json` regardless of which `driver` is active, so switching a server between `d9mt` and
-  `Mullion` preserves the other driver's settings (mirroring SWTOR on Mac's per-renderer retention).
+- **Single writer (`src/swg.sh`):** `src/swg.sh` is the sole writer of `instance.json`, `app.json`,
+  `prefix/.engine-stamp`, and `servers/<id>/runtime/`. The SwiftUI app reads `instance.json` and
+  `app.json` (or queries `src/swg.sh`) for display and sends every create, update, settings, launch,
+  reset, and remove operation through `src/swg.sh`.
+- **Per-target locking and atomic writes:** `src/swg.sh` acquires an atomic lock directory
+  (`mkdir "$SWG_APP_SUPPORT/servers/<id>/.lock"` for server mutations;
+  `mkdir "$SWG_APP_SUPPORT/.app.lock"` for `app.json`), reads the existing file under the lock, and
+  writes updates atomically via a sibling temp file in the same directory followed by `mv`.
+- **No silent overwrites:** Readers reject unreadable files or an unsupported `schemaVersion > 1`
+  with a clear error rather than overwriting user metadata with defaults.
+- **Shell JSON tooling and no JSON `null`:** On macOS, `src/swg.sh` uses Apple's built-in `plutil`
+  (zero external dependencies on a stock Mac without Xcode Command Line Tools, matching
+  `swtor-on-mac`'s `som.sh`; Linux CI sandbox tests use `jq` or `python3` behind the same shell
+  helper functions). Because `plutil` rejects JSON `null`, **JSON `null` is forbidden** in
+  `instance.json` and `app.json`: unset optional fields are always omitted.
+- **Canonical settings and per-driver retention:** `instance.json` is the single source of truth for
+  per-server settings; `servers/<id>/runtime/` is derived from it. Both `settings.graphics.d9mt` and
+  `settings.graphics.mullion` are always stored in `instance.json` regardless of which `driver` is
+  active, so switching a server between `d9mt` and `Mullion` preserves the other driver's settings.
 
 #### Per-server schema: `servers/<instance-id>/instance.json`
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `schemaVersion` | integer | yes | `1` | Positive integer schema version (`1` for v0.1). |
-| `id` | string | yes | derived | Stable filesystem-safe slug matching the directory name (`^[a-z0-9][a-z0-9-]{0,63}$`). Never changes on rename. |
+| `id` | string | yes | derived | Stable filesystem-safe slug matching the directory name (`^[a-z0-9][a-z0-9-]{0,63}$`). Derived from `displayName` by lowercasing ASCII `[a-z0-9]` runs joined by `-` (falling back to `"server"` if none exist), truncated to at most 60 characters before appending `-2`, `-3`, … on collision. Never changes on rename. |
 | `displayName` | string | yes | — | Non-empty display name shown in the server list, main window, and Settings scope header. |
-| `source` | string | yes | — | Onboarding origin: `"installer"` (managed `servers/<id>/game/`) or `"linked"` (external folder not owned by SWG on Mac). |
-| `gamePath` | string | yes | — | Absolute POSIX path to the server's game directory (`$SWG_APP_SUPPORT/servers/<id>/game` for `"installer"`, or the external path for `"linked"`). |
+| `source` | string | yes | — | Onboarding origin: `"installer"` (managed `$SWG_APP_SUPPORT/servers/<id>/game/`) or `"linked"` (external folder not owned by SWG on Mac). |
+| `gamePath` | string | yes if `source == "linked"`, no if `source == "installer"` | derived for `"installer"` | Absolute POSIX path to the server's game directory. Required for `"linked"`. Omitted for `"installer"` unless customized, in which case it resolves dynamically to `$SWG_APP_SUPPORT/servers/<id>/game` (staying valid if a sandbox root moves or the macOS username changes). |
 | `launcher` | object | yes | `{ "arguments": [] }` | Launcher entry-point configuration (`executable`, `arguments`, optional `workingDirectory`). |
-| `launcher.executable` | string | no | omitted | Launcher `.exe` path: POSIX path relative to `gamePath` (no leading `/` or `..`, resolved under `S:\`), or `C:/...` Windows path inside `prefix/drive_c/`. |
+| `launcher.executable` | string | no | omitted | Launcher `.exe` path: POSIX path relative to the resolved game folder (no leading `/` or `..`, resolved under `S:\`), or `C:/...` Windows path inside `prefix/drive_c/`. |
 | `launcher.arguments` | string[] | yes | `[]` | Command-line arguments passed to `launcher.executable`. |
 | `launcher.workingDirectory` | string | no | omitted | Working directory using the same path rules as `launcher.executable`; defaults to the directory containing `launcher.executable`. |
 | `directClient` | object | no | omitted | Optional direct game client configuration; omitted when launching only via `launcher`. |
@@ -167,17 +216,21 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
 | `settings.mouse.rawMouseLook` | boolean | yes | `true` | Deliver raw `GCMouse` deltas and freeze macOS pointer while turning the camera. |
 | `settings.mouse.mouseLookSpeed` | number | yes | `1.0` | Multiplier (`0.1`–`10.0`) on raw mouse-look speed relative to macOS pointer speed (UI presets: `0.5`, `0.75`, `1`, `1.25`, `1.5`, `1.75`, `2`, `2.5`, `3`). |
 | `settings.troubleshooting.debugLogging` | boolean | yes | `false` | Detailed Wine, `d9mt` and `Mullion` diagnostics for the next session (`false` in release builds; may default `true` in development builds). |
-| `settings.troubleshooting.x87Sidecar` | boolean | yes | `true` | Enable Rosetta `x87sidecar` acceleration on x86_64 engines for 32-bit x87-heavy clients (ignored on arm64 Wine + FEX engines). |
 | `prefix.mode` | string | yes | `"isolated"` | Prefix isolation mode (`"isolated"` is the default and only mode implemented in v0.1). |
-| `prefix.engineId` | string | no | omitted | Engine directory ID under `engines/` that last initialized `prefix/` (for example `"cx-26.3.0-8-x86_64"`). |
-| `prefix.engineArch` | string | no | omitted | Engine architecture that last initialized `prefix/`: `"x86_64"` or `"arm64"`. A mismatch against the active engine triggers prefix rebuild/migration. |
-| `prefix.d3dxInstalled` | boolean | yes | `false` | Whether Microsoft `d3dx9_31.dll` has been installed into `prefix/`. |
-| `prefix.driverApplied` | string | no | omitted | Graphics driver (`"d9mt"` or `"mullion"`) whose DLL overrides were last applied to `prefix/` and `runtime/`. |
-| `prefix.updatedAt` | string | no | omitted | ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) of the last prefix initialization or rebuild. |
+| `prefix.engineId` | string | no | omitted | Cached display mirror of `engine_id` from `prefix/.engine-stamp` (for example `"cx-26.3.0-8-x86_64"`). |
+| `prefix.engineArch` | string | no | omitted | Cached display mirror of `engine_arch` from `prefix/.engine-stamp`: `"x86_64"` or `"arm64"`. |
+| `prefix.d3dxInstalled` | boolean | yes | `false` | Cached display mirror of `d3dx_installed` from `prefix/.engine-stamp`. |
+| `prefix.driverApplied` | string | no | omitted | Cached display mirror of `driver_applied` from `prefix/.engine-stamp` (`"d9mt"` or `"mullion"`). |
+| `prefix.updatedAt` | string | no | omitted | Cached display mirror of `updated_at` (ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ`) from `prefix/.engine-stamp`. |
 | `createdAt` | string | yes | current UTC | ISO-8601 UTC timestamp when the server instance was created. |
 | `lastPlayedAt` | string | no | omitted | ISO-8601 UTC timestamp of the most recent launch. |
 
-Example `instance.json`:
+**Unconfigured launch target:** If `launcher.executable` is omitted and `directClient` is either
+omitted or has `directClient.enabled == false`, the server instance is not launchable: the UI
+disables *Play* (prompting the user to run *Run Installer…* or select an executable) and `src/swg.sh`
+returns a descriptive error if launch is attempted.
+
+Example `instance.json` (`source: "installer"`, managed `game/` resolved dynamically):
 
 ```json
 {
@@ -185,7 +238,6 @@ Example `instance.json`:
   "id": "swg-restoration",
   "displayName": "SWG Restoration",
   "source": "installer",
-  "gamePath": "/Users/player/Library/Application Support/SWG on Mac/servers/swg-restoration/game",
   "launcher": {
     "executable": "SWG Restoration Launcher.exe",
     "arguments": []
@@ -217,8 +269,7 @@ Example `instance.json`:
       "mouseLookSpeed": 1.0
     },
     "troubleshooting": {
-      "debugLogging": false,
-      "x87Sidecar": true
+      "debugLogging": false
     }
   },
   "prefix": {
@@ -253,7 +304,9 @@ backend refuses to switch to or launch `"mullion"` with a macOS 26.4+ requiremen
 ### 4. Onboarding paths for v0.1
 
 Both onboarding flows are first-class in v0.1 and exposed from the First Run empty state and the
-*Add SWG Server* sheet (`docs/design/swgonmac.pen`):
+*Add SWG Server* sheet (`docs/design/swgonmac.pen`; aligning the First Run button label from
+*Link Existing SWG Folder…* to *Link Existing Folder…* and adding the Link Existing Folder sheet
+variant with launcher/direct-client pickers are tracked for #6):
 
 #### Path A: Run Installer (new managed server instance)
 
@@ -261,89 +314,100 @@ Both onboarding flows are first-class in v0.1 and exposed from the First Run emp
    (SWG on Mac never downloads, bundles, or redistributes any server's installer).
 2. In the *Add SWG Server* sheet, the player confirms or edits the server name (`displayName`),
    chooses the graphics driver (`d9mt` or `mullion`, with `mullion` gated to macOS 26.4+), and
-   proceeds with an isolated Wine prefix.
-3. The backend generates a unique slug `id` from `displayName` (appending `-2`, `-3`, … on
-   collision), creates `servers/<id>/{game,prefix,runtime}`, writes `instance.json`
+   proceeds with the isolated Wine prefix (fixed on in v0.1).
+3. `src/swg.sh` generates a unique slug `id` from `displayName`, creates
+   `$SWG_APP_SUPPORT/servers/<id>/{game,prefix,runtime}`, writes `instance.json`
    (`source: "installer"`), ensures the shared engine is ready, initializes `prefix/` with
-   `dosdevices/s:` pointing to `servers/<id>/game`, installs `d3dx9_31.dll` when `driver == "d9mt"`,
-   applies driver overrides, and stamps `prefix`.
-4. The backend executes the installer `.exe` inside `servers/<id>/prefix/`.
-5. When the installer finishes, the backend scans `servers/<id>/game/` and standard `prefix/drive_c/`
-   install locations for candidate launcher `.exe` binaries, records `launcher.executable` (asking
-   the player to choose when multiple or zero candidates are found), and marks the server ready.
+   `dosdevices/s:` pointing to `$SWG_APP_SUPPORT/servers/<id>/game`, installs `d3dx9_31.dll` when
+   `driver == "d9mt"`, applies driver overrides, and writes `prefix/.engine-stamp` (mirroring it
+   into `instance.json`).
+4. `src/swg.sh` executes the installer `.exe` inside `servers/<id>/prefix/`. To steer installers
+   into the managed game folder outside `prefix/drive_c/`, NSIS installers are passed `/D=S:\`
+   (when supported by the installer) and the UI advises choosing `S:\` if the installer prompts for
+   an install directory.
+5. When the installer finishes, `src/swg.sh` scans `$SWG_APP_SUPPORT/servers/<id>/game/` first and
+   then standard `prefix/drive_c/` install locations (`Program Files`, `Program Files (x86)`,
+   `Users/*/AppData/Local`) for candidate launcher `.exe` binaries, records `launcher.executable`
+   (asking the player to choose when multiple or zero candidates are found), and marks the server
+   ready. If the installer placed its launcher or game data inside `prefix/drive_c/` despite `/D=S:\`,
+   the recorded `C:/...` path keeps *Play* working and lets *Reset Wine Prefix* warn or preserve
+   those files before touching `prefix/`.
 6. Choosing *Run Installer…* on an existing server instance in the main window runs the chosen `.exe`
    inside that server's existing `prefix/` without creating a duplicate instance or wiping `game/`.
 
-#### Path B: Link Existing Folder (existing SWG folder or SWGL on Mac import)
+#### Path B: Link Existing Folder (existing SWG folder or SWGL on Mac folder)
 
-1. The player clicks *Link Existing SWG Folder…* and selects an existing directory on disk (such as
+1. The player clicks *Link Existing Folder…* and selects an existing directory on disk (such as
    a previously copied Windows SWG installation or an existing `jdrly/swgl-on-mac` game folder at
    `~/Library/Application Support/SWGLonMac/Game`).
 2. In the *Add SWG Server* sheet, the player confirms or edits the server name (pre-filled from the
    folder name, or `"SWG Legends"` when `SWGLonMac/Game` is detected), selects or confirms the
    detected launcher `.exe` (and optional direct game client `.exe`), and selects the graphics
    driver (`d9mt` or `mullion`).
-3. The backend verifies the folder exists and is readable, generates a unique `id`, creates
-   `servers/<id>/{prefix,runtime}` (without creating or copying `servers/<id>/game/`), writes
-   `instance.json` (`source: "linked"`, `gamePath` set to the external folder's absolute POSIX
-   path), initializes a fresh isolated prefix at `servers/<id>/prefix/`, and symlinks
+3. `src/swg.sh` verifies the folder exists and is readable, generates a unique `id`, creates
+   `$SWG_APP_SUPPORT/servers/<id>/{prefix,runtime}` (without creating or copying `servers/<id>/game/`),
+   writes `instance.json` (`source: "linked"`, `gamePath` set to the external folder's absolute
+   POSIX path), initializes a fresh isolated prefix at `servers/<id>/prefix/`, and symlinks
    `prefix/dosdevices/s:` to `gamePath`.
-4. **Non-destructive SWGL on Mac import guarantee:** Linking `~/Library/Application Support/SWGLonMac/Game`
+4. **Non-destructive SWGL on Mac guarantee:** Linking `~/Library/Application Support/SWGLonMac/Game`
    (or any other external folder) never moves, copies, renames, or deletes the original folder, and
    never reads or modifies SWGL on Mac's `Prefix/`, `settings.conf`, caches, logs, or app bundle.
-   Removing a `linked` server instance in SWG on Mac deletes only SWG on Mac's `servers/<id>/`,
-   `caches/shaders/<id>/`, and `logs/servers/<id>/`; it never deletes the external `gamePath`.
-   If a linked `gamePath` is missing or unreadable at launch (for example an unmounted external
-   volume or a moved folder), the backend fails with a clear error rather than creating an empty
-   directory at the external path.
-   (When the player later launches the linked server, the server's own launcher or game client may
-   patch or update files inside that folder as normal.)
+   Removing a `linked` server instance in SWG on Mac deletes only `$SWG_APP_SUPPORT/servers/<id>/`,
+   `$SWG_CACHES/shaders/<id>/`, and `$SWG_LOGS/servers/<id>/`; it never deletes the external
+   `gamePath`. If a linked `gamePath` is missing or unreadable at launch (for example an unmounted
+   external volume or a moved folder), the backend fails with a clear error rather than creating an
+   empty directory at the external path. (When the player later launches the linked server, the
+   server's own launcher or game client may patch or update files inside that folder as normal.)
 
-**Removing a managed server instance (`source: "installer"`):** *Remove…* deletes `servers/<id>/`
-(confirming with the player whether to delete `servers/<id>/game/` or keep the game folder),
-`caches/shaders/<id>/`, and `logs/servers/<id>/`.
+**Removing a managed server instance (`source: "installer"`):** *Remove…* deletes
+`$SWG_APP_SUPPORT/servers/<id>/` (confirming with the player whether to delete
+`$SWG_APP_SUPPORT/servers/<id>/game/` or keep the game folder), `$SWG_CACHES/shaders/<id>/`, and
+`$SWG_LOGS/servers/<id>/`.
 
 ## Consequences
 
 - **Full server isolation:** Heterogeneous SWG launchers (NSIS web installers, Tauri/WebView2,
   Electron, JavaFX, .NET) and conflicting `d9mt` vs `Mullion` overrides and shader caches cannot
   interfere with one another.
-- **Clean prefix resets and macOS 27+ migration:** Keeping `gamePath` and `instance.json` outside
-  `prefix/` allows *Reset Wine Prefix* and the future x86_64 Rosetta → arm64 Wine + FEX transition
+- **Clean prefix resets and macOS 27+ migration:** Keeping `game/` (or a linked folder) and
+  `instance.json` outside `prefix/` allows confirmed *Reset Wine Prefix* and the future x86_64
+  Rosetta → arm64 Wine + FEX transition
   ([ADR 0003](0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)) to rebuild `prefix/`
   without re-downloading game data or losing per-server settings.
 - **Zero-copy migration from SWGL on Mac:** Existing SWG Legends players and players with existing
   Windows SWG folders can onboard in seconds without duplicating multi-gigabyte game directories or
   disrupting their existing SWGL on Mac install.
-- **Single contract across backend and UI:** Both `src/swg.sh` (#4) and `src/native/` (#6) share one
-  explicit, versioned schema (`instance.json` and `app.json`) and one sandbox root (`SWG_ON_MAC_ROOT`).
+- **Single writer and one contract across backend and UI:** `src/swg.sh` (#4) owns all locked,
+  atomic writes to `instance.json`, `app.json`, and `prefix/.engine-stamp`, preventing lost updates
+  from concurrent UI and backend changes while sharing one schema with `src/native/` (#6).
 - **Disk overhead per server (trade-off):** Each isolated Wine prefix consumes roughly 200–500 MB
   (more if a server's launcher installs WebView2 or .NET inside `drive_c/`), multiplied by the
   number of configured servers.
 - **First-time prefix initialization cost (trade-off):** Adding a new server requires initializing a
   fresh Wine prefix and installing D3DX (from shared download cache for DX9) before the installer or
   launcher runs, taking several seconds longer than reusing a shared prefix.
-- **`drive_c/` launcher binaries on prefix reset (trade-off):** Installers that force launcher
-  binaries into `%LOCALAPPDATA%` or `C:\Program Files` inside `prefix/drive_c/` lose those launcher
-  binaries when *Reset Wine Prefix* or an engine architecture migration runs; the player must re-run
-  *Run Installer…* for that server while their `gamePath` and `instance.json` remain intact.
+- **`drive_c/` installers on prefix reset (trade-off):** Windows installers that ignore `/D=S:\` and
+  force installation into `%LOCALAPPDATA%` or `C:\Program Files` place launcher or game files inside
+  `prefix/drive_c/`. Resetting or migrating the prefix requires warning the player (and preserving
+  self-contained game folders or re-running *Run Installer…* afterward) rather than being completely
+  zero-touch.
 - **Shared folder caution for linked SWGL installs (trade-off):** If a player links an active
   `SWGLonMac/Game` folder and continues using both apps, both run against the same game/config files
   and must not be launched simultaneously.
-- **Shell JSON complexity (trade-off):** Maintaining structured JSON in macOS `/bin/bash` 3.2 is
-  more involved than flat `key=value` files, requiring atomic writes and avoiding JSON `null` for
-  `plutil` compatibility.
+- **Shell JSON constraints (trade-off):** Using macOS `plutil` inside `/bin/bash` 3.2 avoids
+  third-party runtime dependencies on stock Macs, but requires forbidding JSON `null` and routing
+  shell JSON helpers cleanly for Linux CI fixture runs.
 
 ## Alternatives considered
 
 - **Single shared Wine prefix for all SWG servers:** Avoids per-server prefix disk overhead, but
   allows one server's WebView2/JavaFX/.NET runtime, registry tweaks, or `d9mt` vs `Mullion`
-  overrides to break every other server, makes per-server *Reset Wine Prefix* impossible, and blocks
-  migrating servers individually from x86_64 Rosetta to arm64 Wine + FEX on macOS 27+.
+  overrides to break every other server, makes per-server *Reset Wine Prefix* impossible, and forces
+  an all-or-nothing prefix rebuild if any single server's runtime breaks.
 - **Flat `key=value` `settings.conf` per server (as in `swtor-on-mac` and `swgl-on-mac`):** Simple
   to source in bash for a single-server app, but awkward and error-prone for structured multi-server
-  metadata (argument arrays, optional `directClient` blocks, nested per-driver settings, prefix
-  engine stamps, and explicit `schemaVersion` evolution) shared with Swift `Codable`.
+  metadata (argument arrays, optional `directClient` blocks, nested per-driver settings, and
+  explicit `schemaVersion` evolution) shared with Swift `Codable`.
 - **Server presets only (deferring Link Existing Folder or generic `.exe` onboarding):** Forces
   maintaining server-specific manifests and breaks the universal server-agnostic model of
   [ADR 0001](0001-universal-swiftui-app-over-single-server-wrapper.md), while locking out players
@@ -357,8 +421,12 @@ Both onboarding flows are first-class in v0.1 and exposed from the First Run emp
 - Whether optional, non-redistributive server hints (for example suggested default driver or common
   executable names, never shipping installers or download URLs) should be added after v0.1 once live
   Mac testing of SWG Restoration and SWG Infinity (#3) completes.
-- Exact executable auto-detection heuristics for NSIS web installers and Tauri/WebView2 launchers
-  once observed on a real Mac (#3).
+- Exact executable auto-detection and `/D=S:\` behavior for NSIS web installers (SWG Restoration)
+  and Tauri/WebView2 installers (SWG Infinity) once observed on a real Mac (#3).
+- Whether an optional per-server engine override field should be added to `instance.json` once
+  macOS 27+ arm64 Wine + FEX arrives ([ADR 0003](0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)),
+  allowing players to migrate individual servers one at a time while keeping `engines/<engine-id>/`
+  and `gamemode/<engine-id>/` already separated.
 - Whether SWG Legends' native Zulu 8 JavaFX path from `jdrly/swgl-on-mac` stays superseded by the
   universal Wine/direct-client flow or is later offered as an optional native runtime (open from
   [ADR 0001](0001-universal-swiftui-app-over-single-server-wrapper.md)).

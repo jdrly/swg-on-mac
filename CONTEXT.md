@@ -35,6 +35,29 @@ optional direct game client) entry point, per-server settings and isolated shade
 ([ADR 0001](docs/adr/0001-universal-swiftui-app-over-single-server-wrapper.md),
 [ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
+**Game folder**
+The directory holding an SWG server's game files, exposed inside its Wine prefix as drive `S:\`. A
+*managed game folder* lives inside SWG on Mac's server instance directory (`Run Installer`); a
+*linked game folder* is an external directory owned by the player or another app such as SWGL on Mac
+(`Link Existing Folder`) that SWG on Mac never moves, copies or deletes
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Direct game client**
+An optional launch entry point in a server instance that starts a server's game client executable
+directly instead of going through its server launcher
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Run Installer**
+The onboarding flow that creates a new server instance (with an isolated prefix and managed game
+folder) and runs a player-supplied Windows installer `.exe` inside it
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+
+**Link Existing Folder**
+The onboarding flow that creates a new server instance backed by an existing external game folder
+(including an SWGL on Mac `Game` folder) without moving, copying or modifying the original install
+([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+_Avoid_: "import" when it implies copying or moving game files.
+
 ## SWG on Mac's side
 
 **SWG on Mac app**
@@ -91,8 +114,9 @@ session at some performance cost; off by default in release builds.
 info, with account names, passwords, emails, usernames and serial numbers stripped or redacted.
 
 **Sandbox**
-An isolated test run where all paths (app support, prefixes, logs, caches) live under a temporary
-root directory so tests never touch a real install.
+An isolated test run (`SWG_ON_MAC_ROOT`) where all paths (app support, prefixes, logs, caches and
+per-user temp/cache directories) live under a temporary root directory so tests never touch a real
+install ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 
 ## Releases
 
