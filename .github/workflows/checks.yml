@@ -1,0 +1,57 @@
+# Checks every pull request and every push to main: tracked shell scripts pass shellcheck and
+# macOS /bin/bash 3.2 syntax checks, and GitHub Actions workflows pass actionlint.
+# No secrets and read-only access.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -S warning --
+
+      - name: actionlint
+        run: |
+          v=1.7.12
+          sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tgz" \
+            "https://github.com/rhysd/actionlint/releases/download/v$v/actionlint_${v}_linux_amd64.tar.gz"
+          echo "$sha  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c --quiet
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  bash-syntax:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # macOS runtime scripts run under /bin/bash 3.2, so verify syntax with that shell.
+      - name: Syntax (bash 3.2)
+        run: |
+          git ls-files -z '*.sh' | {
+            bad=0
+            while IFS= read -r -d '' f; do
+              /bin/bash -n -- "$f" || bad=1
+            done
+            exit "$bad"
+          }
