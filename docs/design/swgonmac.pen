@@ -7809,6 +7809,3918 @@
           ]
         }
       ]
+    },
+    {
+      "type": "frame",
+      "id": "WCcKv",
+      "x": 1680,
+      "y": 1400,
+      "name": "App Icon",
+      "clip": true,
+      "width": 1024,
+      "height": 1024,
+      "fill": {
+        "type": "gradient",
+        "gradientType": "linear",
+        "enabled": true,
+        "rotation": 180,
+        "size": {
+          "height": 1
+        },
+        "colors": [
+          {
+            "color": "#0B1626",
+            "position": 0
+          },
+          {
+            "color": "#05060A",
+            "position": 1
+          }
+        ]
+      },
+      "cornerRadius": 230,
+      "stroke": "#2FD5FF44",
+      "strokeWidth": 3,
+      "strokeAlignment": "inner",
+      "children": [
+        {
+          "type": "ellipse",
+          "id": "kHGvd",
+          "layoutPosition": "absolute",
+          "x": 92,
+          "y": 92,
+          "name": "Cyan Core Glow",
+          "fill": {
+            "type": "gradient",
+            "gradientType": "radial",
+            "enabled": true,
+            "rotation": 0,
+            "size": {
+              "width": 1,
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#2FD5FF44",
+                "position": 0
+              },
+              {
+                "color": "#0A8DB81A",
+                "position": 0.45
+              },
+              {
+                "color": "#2FD5FF00",
+                "position": 1
+              }
+            ]
+          },
+          "width": 840,
+          "height": 840
+        },
+        {
+          "type": "ellipse",
+          "id": "mv6Xu",
+          "layoutPosition": "absolute",
+          "x": 320,
+          "y": 320,
+          "name": "Radar 96",
+          "width": 384,
+          "height": 384,
+          "stroke": "#2C334588",
+          "strokeWidth": 2.8
+        },
+        {
+          "type": "ellipse",
+          "id": "BjEV0",
+          "layoutPosition": "absolute",
+          "x": 188,
+          "y": 188,
+          "name": "Radar 162",
+          "width": 648,
+          "height": 648,
+          "stroke": "#2C334588",
+          "strokeWidth": 2.8
+        },
+        {
+          "type": "ellipse",
+          "id": "fNsXW",
+          "layoutPosition": "absolute",
+          "x": 48,
+          "y": 48,
+          "name": "Radar 232",
+          "width": 928,
+          "height": 928,
+          "stroke": "#2C334588",
+          "strokeWidth": 2.8
+        },
+        {
+          "type": "rectangle",
+          "id": "DYbYx",
+          "layoutPosition": "absolute",
+          "x": 0,
+          "y": 511,
+          "name": "Crosshair H",
+          "fill": "#2C334566",
+          "width": 1024,
+          "height": 2.4
+        },
+        {
+          "type": "rectangle",
+          "id": "Cv4gQ",
+          "layoutPosition": "absolute",
+          "x": 511,
+          "y": 0,
+          "name": "Crosshair V",
+          "fill": "#2C334566",
+          "width": 2.4,
+          "height": 1024
+        },
+        {
+          "type": "ellipse",
+          "id": "l4u41G",
+          "layoutPosition": "absolute",
+          "x": 46,
+          "y": 538,
+          "name": "Galaxy Ring Outer Glow",
+          "rotation": 24.000000000000004,
+          "width": 872,
+          "height": 332,
+          "stroke": "#2FD5FF55",
+          "strokeWidth": 28
+        },
+        {
+          "type": "ellipse",
+          "id": "aOthC",
+          "layoutPosition": "absolute",
+          "x": 46,
+          "y": 538,
+          "name": "Galaxy Ring Crisp",
+          "rotation": 24.000000000000004,
+          "width": 872,
+          "height": 332,
+          "stroke": "#2FD5FF",
+          "strokeWidth": 8
+        },
+        {
+          "type": "ellipse",
+          "id": "uHozF",
+          "layoutPosition": "absolute",
+          "x": 134,
+          "y": 547,
+          "name": "Galaxy Ring Inner",
+          "rotation": 24.000000000000004,
+          "width": 720,
+          "height": 244,
+          "stroke": "#EEF1F655",
+          "strokeWidth": 3
+        },
+        {
+          "type": "ellipse",
+          "id": "BoyK8",
+          "layoutPosition": "absolute",
+          "x": 847,
+          "y": 276,
+          "name": "Amber Server Node Glow",
+          "fill": {
+            "type": "gradient",
+            "gradientType": "radial",
+            "enabled": true,
+            "rotation": 0,
+            "size": {
+              "width": 1,
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#FFB020DD",
+                "position": 0
+              },
+              {
+                "color": "#FFB02000",
+                "position": 1
+              }
+            ]
+          },
+          "width": 120,
+          "height": 120
+        },
+        {
+          "type": "ellipse",
+          "id": "mtQ9r",
+          "layoutPosition": "absolute",
+          "x": 889,
+          "y": 318,
+          "name": "Amber Server Node",
+          "fill": "#FFD57E",
+          "width": 36,
+          "height": 36
+        },
+        {
+          "type": "ellipse",
+          "id": "d0ArWo",
+          "layoutPosition": "absolute",
+          "x": 61,
+          "y": 632,
+          "name": "Cyan Server Node Glow",
+          "fill": {
+            "type": "gradient",
+            "gradientType": "radial",
+            "enabled": true,
+            "rotation": 0,
+            "size": {
+              "width": 1,
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#2FD5FFDD",
+                "position": 0
+              },
+              {
+                "color": "#2FD5FF00",
+                "position": 1
+              }
+            ]
+          },
+          "width": 112,
+          "height": 112
+        },
+        {
+          "type": "ellipse",
+          "id": "SajqY",
+          "layoutPosition": "absolute",
+          "x": 101,
+          "y": 672,
+          "name": "Cyan Server Node",
+          "fill": "#D4F6FF",
+          "width": 32,
+          "height": 32
+        },
+        {
+          "type": "ellipse",
+          "id": "d7hKB",
+          "layoutPosition": "absolute",
+          "x": 184,
+          "y": 168,
+          "name": "Star 0",
+          "fill": "#EEF1F6AA",
+          "width": 6,
+          "height": 6
+        },
+        {
+          "type": "ellipse",
+          "id": "O1ZhB",
+          "layoutPosition": "absolute",
+          "x": 296,
+          "y": 124,
+          "name": "Star 1",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "ellipse",
+          "id": "OSPcK",
+          "layoutPosition": "absolute",
+          "x": 712,
+          "y": 152,
+          "name": "Star 2",
+          "fill": "#EEF1F6AA",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "type": "ellipse",
+          "id": "XBJun",
+          "layoutPosition": "absolute",
+          "x": 860,
+          "y": 216,
+          "name": "Star 3",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "ellipse",
+          "id": "e299g",
+          "layoutPosition": "absolute",
+          "x": 872,
+          "y": 784,
+          "name": "Star 4",
+          "fill": "#EEF1F6AA",
+          "width": 6,
+          "height": 6
+        },
+        {
+          "type": "ellipse",
+          "id": "x0D66",
+          "layoutPosition": "absolute",
+          "x": 148,
+          "y": 824,
+          "name": "Star 5",
+          "fill": "#EEF1F6AA",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "type": "ellipse",
+          "id": "IrE1K",
+          "layoutPosition": "absolute",
+          "x": 624,
+          "y": 868,
+          "name": "Star 6",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "ellipse",
+          "id": "cyuWD",
+          "layoutPosition": "absolute",
+          "x": 408,
+          "y": 844,
+          "name": "Star 7",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "ellipse",
+          "id": "z6SsB",
+          "layoutPosition": "absolute",
+          "x": 824,
+          "y": 608,
+          "name": "Star 8",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "ellipse",
+          "id": "FHTvU",
+          "layoutPosition": "absolute",
+          "x": 192,
+          "y": 392,
+          "name": "Star 9",
+          "fill": "#EEF1F6AA",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "type": "frame",
+          "id": "brA7n",
+          "layoutPosition": "absolute",
+          "x": 0,
+          "y": 0,
+          "name": "Wordmark Overlay",
+          "width": 1024,
+          "height": 1024,
+          "layout": "vertical",
+          "gap": 20,
+          "justifyContent": "center",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "r9ENT",
+              "name": "SWG",
+              "fill": "#EEF1F6",
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#05060AE6",
+                "offset": {
+                  "x": 0,
+                  "y": 12
+                },
+                "blur": 48
+              },
+              "content": "SWG",
+              "lineHeight": 1,
+              "fontFamily": "Unbounded",
+              "fontSize": 224,
+              "fontWeight": "800",
+              "letterSpacing": -8
+            },
+            {
+              "type": "frame",
+              "id": "dbT79",
+              "name": "ON MAC Row",
+              "gap": 28,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "rectangle",
+                  "id": "VEStx",
+                  "name": "Rule",
+                  "fill": "#2FD5FF",
+                  "width": 104,
+                  "height": 10
+                },
+                {
+                  "type": "text",
+                  "id": "nBosa",
+                  "name": "ON MAC",
+                  "fill": "#2FD5FF",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 6
+                    },
+                    "blur": 24
+                  },
+                  "content": "ON MAC",
+                  "fontFamily": "Unbounded",
+                  "fontSize": 68,
+                  "fontWeight": "600",
+                  "letterSpacing": 14
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "ysF2p",
+      "x": 1680,
+      "y": 2480,
+      "name": "App Icon — Sizes",
+      "clip": true,
+      "width": 640,
+      "height": 340,
+      "fill": "#10131C",
+      "cornerRadius": 16,
+      "stroke": "#2C3345",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "none",
+      "children": [
+        {
+          "type": "frame",
+          "id": "gyYIM",
+          "layoutPosition": "absolute",
+          "x": 32,
+          "y": 32,
+          "name": "Dark 128",
+          "clip": true,
+          "width": 128,
+          "height": 128,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 29,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "SxR5i",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 12,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 105,
+              "height": 105
+            },
+            {
+              "type": "ellipse",
+              "id": "K4bnO",
+              "layoutPosition": "absolute",
+              "x": 40,
+              "y": 40,
+              "name": "Radar 96",
+              "width": 48,
+              "height": 48,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "c6v77",
+              "layoutPosition": "absolute",
+              "x": 24,
+              "y": 24,
+              "name": "Radar 162",
+              "width": 81,
+              "height": 81,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Pl9Lb",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 6,
+              "name": "Radar 232",
+              "width": 116,
+              "height": 116,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "kbYoC",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 64,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 128,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "sNH1M",
+              "layoutPosition": "absolute",
+              "x": 64,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 128
+            },
+            {
+              "type": "ellipse",
+              "id": "Q78zHV",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 67,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 109,
+              "height": 42,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 3.5
+            },
+            {
+              "type": "ellipse",
+              "id": "Zl8Go",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 67,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 109,
+              "height": 42,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "J0tMF",
+              "layoutPosition": "absolute",
+              "x": 17,
+              "y": 68,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 90,
+              "height": 31,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "w4gK66",
+              "layoutPosition": "absolute",
+              "x": 106,
+              "y": 35,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 15,
+              "height": 15
+            },
+            {
+              "type": "ellipse",
+              "id": "UcV39",
+              "layoutPosition": "absolute",
+              "x": 111,
+              "y": 40,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 5,
+              "height": 5
+            },
+            {
+              "type": "ellipse",
+              "id": "bbRVM",
+              "layoutPosition": "absolute",
+              "x": 8,
+              "y": 79,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 14,
+              "height": 14
+            },
+            {
+              "type": "ellipse",
+              "id": "twzCB",
+              "layoutPosition": "absolute",
+              "x": 13,
+              "y": 84,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "q8ouGs",
+              "layoutPosition": "absolute",
+              "x": 23,
+              "y": 21,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "e523k",
+              "layoutPosition": "absolute",
+              "x": 37,
+              "y": 16,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "CELBP",
+              "layoutPosition": "absolute",
+              "x": 89,
+              "y": 19,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "j7ajPC",
+              "layoutPosition": "absolute",
+              "x": 108,
+              "y": 27,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "utzCo",
+              "layoutPosition": "absolute",
+              "x": 109,
+              "y": 98,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "HukOW",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 103,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "qNT9x",
+              "layoutPosition": "absolute",
+              "x": 78,
+              "y": 109,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "rbi2h",
+              "layoutPosition": "absolute",
+              "x": 51,
+              "y": 106,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "NYwsR",
+              "layoutPosition": "absolute",
+              "x": 103,
+              "y": 76,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "L36sB",
+              "layoutPosition": "absolute",
+              "x": 24,
+              "y": 49,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "D5rGv",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 128,
+              "height": 128,
+              "layout": "vertical",
+              "gap": 3,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "kpzfD",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 2
+                    },
+                    "blur": 6
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 28,
+                  "fontWeight": "800",
+                  "letterSpacing": -1
+                },
+                {
+                  "type": "frame",
+                  "id": "g9fWZe",
+                  "name": "ON MAC Row",
+                  "gap": 4,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "FiH3w",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 13,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "PcNHj",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "offset": {
+                          "x": 0,
+                          "y": 1
+                        },
+                        "blur": 3
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 9,
+                      "fontWeight": "600",
+                      "letterSpacing": 1.75
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "JtQjp",
+          "layoutPosition": "absolute",
+          "x": 184,
+          "y": 64,
+          "name": "Dark 64",
+          "clip": true,
+          "width": 64,
+          "height": 64,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 14,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "uYNpT",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 6,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 53,
+              "height": 53
+            },
+            {
+              "type": "ellipse",
+              "id": "ZZmG0",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 20,
+              "name": "Radar 96",
+              "width": 24,
+              "height": 24,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "e3ZKds",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 12,
+              "name": "Radar 162",
+              "width": 41,
+              "height": 41,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "nX9wL",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 3,
+              "name": "Radar 232",
+              "width": 58,
+              "height": 58,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "sE4ok",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 32,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 64,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "NaQnC",
+              "layoutPosition": "absolute",
+              "x": 32,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 64
+            },
+            {
+              "type": "ellipse",
+              "id": "YfGyB",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 34,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 55,
+              "height": 21,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "HcLT2",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 34,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 55,
+              "height": 21,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "F0oete",
+              "layoutPosition": "absolute",
+              "x": 8,
+              "y": 34,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 45,
+              "height": 15,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "t8xob6",
+              "layoutPosition": "absolute",
+              "x": 53,
+              "y": 17,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 8,
+              "height": 8
+            },
+            {
+              "type": "ellipse",
+              "id": "kkWnT",
+              "layoutPosition": "absolute",
+              "x": 56,
+              "y": 20,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "uXB85",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 39,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 7,
+              "height": 7
+            },
+            {
+              "type": "ellipse",
+              "id": "r2ufrf",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 42,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "QQ0Nm",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 11,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "H61yF",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 8,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "BDf1T",
+              "layoutPosition": "absolute",
+              "x": 45,
+              "y": 10,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "kpTdd",
+              "layoutPosition": "absolute",
+              "x": 54,
+              "y": 14,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "GPMsj",
+              "layoutPosition": "absolute",
+              "x": 55,
+              "y": 49,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "UAVfN",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 52,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "D2GfVS",
+              "layoutPosition": "absolute",
+              "x": 39,
+              "y": 54,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "nnpJv",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 53,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "wYcQa",
+              "layoutPosition": "absolute",
+              "x": 52,
+              "y": 38,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Q8RK1",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 25,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "rxWrN",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 64,
+              "height": 64,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Knf1j",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 1
+                    },
+                    "blur": 3
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 14,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.5
+                },
+                {
+                  "type": "frame",
+                  "id": "i9KBCO",
+                  "name": "ON MAC Row",
+                  "gap": 2,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "XcX2n",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 7,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "R7zDe",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 2
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 4,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.875
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rR9I4",
+          "layoutPosition": "absolute",
+          "x": 272,
+          "y": 72,
+          "name": "Dark 48",
+          "clip": true,
+          "width": 48,
+          "height": 48,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 11,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "vbEyl",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 4,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 39,
+              "height": 39
+            },
+            {
+              "type": "ellipse",
+              "id": "gyYJT",
+              "layoutPosition": "absolute",
+              "x": 15,
+              "y": 15,
+              "name": "Radar 96",
+              "width": 18,
+              "height": 18,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "XTnXD",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 9,
+              "name": "Radar 162",
+              "width": 30,
+              "height": 30,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "aiCAi",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 2,
+              "name": "Radar 232",
+              "width": 44,
+              "height": 44,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "PH6V8",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 24,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 48,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "fqkmt",
+              "layoutPosition": "absolute",
+              "x": 24,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 48
+            },
+            {
+              "type": "ellipse",
+              "id": "DlW6D",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 25,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 41,
+              "height": 16,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "y2XrH",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 25,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 41,
+              "height": 16,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "PRPsE",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 26,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 34,
+              "height": 11,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "l8wZzj",
+              "layoutPosition": "absolute",
+              "x": 40,
+              "y": 13,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 6,
+              "height": 6
+            },
+            {
+              "type": "ellipse",
+              "id": "DdkGL",
+              "layoutPosition": "absolute",
+              "x": 42,
+              "y": 15,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "ldGmh",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 30,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 5,
+              "height": 5
+            },
+            {
+              "type": "ellipse",
+              "id": "Z6Nq8v",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 31,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "gangX",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 8,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Dz3qY",
+              "layoutPosition": "absolute",
+              "x": 14,
+              "y": 6,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "VzRQ7",
+              "layoutPosition": "absolute",
+              "x": 33,
+              "y": 7,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "JEe8X",
+              "layoutPosition": "absolute",
+              "x": 40,
+              "y": 10,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "h9L1YU",
+              "layoutPosition": "absolute",
+              "x": 41,
+              "y": 37,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "mDzrR",
+              "layoutPosition": "absolute",
+              "x": 7,
+              "y": 39,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "g58Lf",
+              "layoutPosition": "absolute",
+              "x": 29,
+              "y": 41,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "vL4YF",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 40,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "kUeHL",
+              "layoutPosition": "absolute",
+              "x": 39,
+              "y": 29,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "ISuqO",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 18,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "C5gDfQ",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 48,
+              "height": 48,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "g3bsgk",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 1
+                    },
+                    "blur": 2
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 11,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.375
+                },
+                {
+                  "type": "frame",
+                  "id": "G003yz",
+                  "name": "ON MAC Row",
+                  "gap": 1,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "iI7vZ",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 5,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "NeufS",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 1
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 3,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.65625
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "EN3OK",
+          "layoutPosition": "absolute",
+          "x": 344,
+          "y": 80,
+          "name": "Dark 32",
+          "clip": true,
+          "width": 32,
+          "height": 32,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 7,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "PiJK7",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 3,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 26,
+              "height": 26
+            },
+            {
+              "type": "ellipse",
+              "id": "zrEdE",
+              "layoutPosition": "absolute",
+              "x": 10,
+              "y": 10,
+              "name": "Radar 96",
+              "width": 12,
+              "height": 12,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Te0hg",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 6,
+              "name": "Radar 162",
+              "width": 20,
+              "height": 20,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "xPzxe",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 2,
+              "name": "Radar 232",
+              "width": 29,
+              "height": 29,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "bA4mp",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 16,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 32,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "e4O5M",
+              "layoutPosition": "absolute",
+              "x": 16,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 32
+            },
+            {
+              "type": "ellipse",
+              "id": "R6QJt",
+              "layoutPosition": "absolute",
+              "x": 1,
+              "y": 17,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 27,
+              "height": 10,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "yumZo",
+              "layoutPosition": "absolute",
+              "x": 1,
+              "y": 17,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 27,
+              "height": 10,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "UD7KH",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 17,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 23,
+              "height": 8,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "pxk91",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 9,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "dMZY7",
+              "layoutPosition": "absolute",
+              "x": 28,
+              "y": 10,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "wHAl1",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 20,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "sZ0i6",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 21,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "XSiXu",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 5,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "nnkLc",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 4,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "SHUj7",
+              "layoutPosition": "absolute",
+              "x": 22,
+              "y": 5,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "VCPCG",
+              "layoutPosition": "absolute",
+              "x": 27,
+              "y": 7,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "k5DXR",
+              "layoutPosition": "absolute",
+              "x": 27,
+              "y": 25,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "QC0y5",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 26,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "lcisG",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 27,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "V0g6U",
+              "layoutPosition": "absolute",
+              "x": 13,
+              "y": 26,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "TXNyO",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 19,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Pif52",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 12,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "lm4qh",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 32,
+              "height": 32,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "L8mu8",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "blur": 2
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 7,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.25
+                },
+                {
+                  "type": "frame",
+                  "id": "Eq1UJ",
+                  "name": "ON MAC Row",
+                  "gap": 1,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "C0tAO",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 3,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "f9dsXu",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 1
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 2,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.4375
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "s6PxP",
+          "layoutPosition": "absolute",
+          "x": 20,
+          "y": 184,
+          "name": "Light Strip",
+          "width": 600,
+          "height": 136,
+          "fill": "#F3F1EC",
+          "cornerRadius": 10
+        },
+        {
+          "type": "frame",
+          "id": "mnthK",
+          "layoutPosition": "absolute",
+          "x": 36,
+          "y": 198,
+          "name": "Light 108",
+          "clip": true,
+          "width": 108,
+          "height": 108,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 24,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "ul5fZ",
+              "layoutPosition": "absolute",
+              "x": 10,
+              "y": 10,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 89,
+              "height": 89
+            },
+            {
+              "type": "ellipse",
+              "id": "egRww",
+              "layoutPosition": "absolute",
+              "x": 34,
+              "y": 34,
+              "name": "Radar 96",
+              "width": 41,
+              "height": 41,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "JdiMT",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 20,
+              "name": "Radar 162",
+              "width": 68,
+              "height": 68,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "c2RU0",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 5,
+              "name": "Radar 232",
+              "width": 98,
+              "height": 98,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "YJNV5",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 54,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 108,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "AljJG",
+              "layoutPosition": "absolute",
+              "x": 54,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 108
+            },
+            {
+              "type": "ellipse",
+              "id": "d84Il",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 57,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 92,
+              "height": 35,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2.953125
+            },
+            {
+              "type": "ellipse",
+              "id": "dRclg",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 57,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 92,
+              "height": 35,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "lHNMz",
+              "layoutPosition": "absolute",
+              "x": 14,
+              "y": 58,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 76,
+              "height": 26,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "E3gMPR",
+              "layoutPosition": "absolute",
+              "x": 89,
+              "y": 29,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 13,
+              "height": 13
+            },
+            {
+              "type": "ellipse",
+              "id": "Kk8wL",
+              "layoutPosition": "absolute",
+              "x": 94,
+              "y": 34,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "ub7Mr",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 67,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 12,
+              "height": 12
+            },
+            {
+              "type": "ellipse",
+              "id": "WQAEV",
+              "layoutPosition": "absolute",
+              "x": 11,
+              "y": 71,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 3,
+              "height": 3
+            },
+            {
+              "type": "ellipse",
+              "id": "m0Quj",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 18,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "c6NIlA",
+              "layoutPosition": "absolute",
+              "x": 31,
+              "y": 13,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "QO7O1",
+              "layoutPosition": "absolute",
+              "x": 75,
+              "y": 16,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "XUenW",
+              "layoutPosition": "absolute",
+              "x": 91,
+              "y": 23,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "irsat",
+              "layoutPosition": "absolute",
+              "x": 92,
+              "y": 83,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "oGMQQ",
+              "layoutPosition": "absolute",
+              "x": 16,
+              "y": 87,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "IwE2G",
+              "layoutPosition": "absolute",
+              "x": 66,
+              "y": 92,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "dohYI",
+              "layoutPosition": "absolute",
+              "x": 43,
+              "y": 89,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "pUL5G",
+              "layoutPosition": "absolute",
+              "x": 87,
+              "y": 64,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "DvNMG",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 41,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "OGwCF",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 108,
+              "height": 108,
+              "layout": "vertical",
+              "gap": 2,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "wGfpl",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 1
+                    },
+                    "blur": 5
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 24,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.84375
+                },
+                {
+                  "type": "frame",
+                  "id": "pBRc9",
+                  "name": "ON MAC Row",
+                  "gap": 3,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "y3xfc",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 11,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "Tw8gy",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "offset": {
+                          "x": 0,
+                          "y": 1
+                        },
+                        "blur": 3
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 7,
+                      "fontWeight": "600",
+                      "letterSpacing": 1.4765625
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "bj4rl",
+          "layoutPosition": "absolute",
+          "x": 168,
+          "y": 220,
+          "name": "Light 64",
+          "clip": true,
+          "width": 64,
+          "height": 64,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 14,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "D0ppj",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 6,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 53,
+              "height": 53
+            },
+            {
+              "type": "ellipse",
+              "id": "iPBsd",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 20,
+              "name": "Radar 96",
+              "width": 24,
+              "height": 24,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "s3wGP",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 12,
+              "name": "Radar 162",
+              "width": 41,
+              "height": 41,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "rm9DO",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 3,
+              "name": "Radar 232",
+              "width": 58,
+              "height": 58,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "WNWWD",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 32,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 64,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "EDx4q",
+              "layoutPosition": "absolute",
+              "x": 32,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 64
+            },
+            {
+              "type": "ellipse",
+              "id": "o3eKH",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 34,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 55,
+              "height": 21,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "vJvuZ",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 34,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 55,
+              "height": 21,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "hLlkG",
+              "layoutPosition": "absolute",
+              "x": 8,
+              "y": 34,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 45,
+              "height": 15,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "ZwDxG",
+              "layoutPosition": "absolute",
+              "x": 53,
+              "y": 17,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 8,
+              "height": 8
+            },
+            {
+              "type": "ellipse",
+              "id": "Wj01o",
+              "layoutPosition": "absolute",
+              "x": 56,
+              "y": 20,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "WHDB5",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 39,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 7,
+              "height": 7
+            },
+            {
+              "type": "ellipse",
+              "id": "EmXr3",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 42,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "y0Okt",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 11,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "nmVeP",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 8,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "eRijG",
+              "layoutPosition": "absolute",
+              "x": 45,
+              "y": 10,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "t9IJ4H",
+              "layoutPosition": "absolute",
+              "x": 54,
+              "y": 14,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "E45sj",
+              "layoutPosition": "absolute",
+              "x": 55,
+              "y": 49,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "fzYSb",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 52,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "LlxrQ",
+              "layoutPosition": "absolute",
+              "x": 39,
+              "y": 54,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "WZTLP",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 53,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "yokmE",
+              "layoutPosition": "absolute",
+              "x": 52,
+              "y": 38,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "jLt64",
+              "layoutPosition": "absolute",
+              "x": 12,
+              "y": 25,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "q3sIMO",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 64,
+              "height": 64,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "OF7ur",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 1
+                    },
+                    "blur": 3
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 14,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.5
+                },
+                {
+                  "type": "frame",
+                  "id": "mHuG7",
+                  "name": "ON MAC Row",
+                  "gap": 2,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "oZzYh",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 7,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "ZlnJy",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 2
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 4,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.875
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rNug0",
+          "layoutPosition": "absolute",
+          "x": 256,
+          "y": 228,
+          "name": "Light 48",
+          "clip": true,
+          "width": 48,
+          "height": 48,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 11,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "iLgDL",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 4,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 39,
+              "height": 39
+            },
+            {
+              "type": "ellipse",
+              "id": "Bhpyw",
+              "layoutPosition": "absolute",
+              "x": 15,
+              "y": 15,
+              "name": "Radar 96",
+              "width": 18,
+              "height": 18,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "mRT2b",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 9,
+              "name": "Radar 162",
+              "width": 30,
+              "height": 30,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "J2LSIn",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 2,
+              "name": "Radar 232",
+              "width": 44,
+              "height": 44,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "q9fFC",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 24,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 48,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "YhKFf",
+              "layoutPosition": "absolute",
+              "x": 24,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 48
+            },
+            {
+              "type": "ellipse",
+              "id": "qv3QU",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 25,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 41,
+              "height": 16,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "jtvcx",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 25,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 41,
+              "height": 16,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "V4532",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 26,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 34,
+              "height": 11,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "yHcEO",
+              "layoutPosition": "absolute",
+              "x": 40,
+              "y": 13,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 6,
+              "height": 6
+            },
+            {
+              "type": "ellipse",
+              "id": "KEJec",
+              "layoutPosition": "absolute",
+              "x": 42,
+              "y": 15,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "waKuB",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 30,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 5,
+              "height": 5
+            },
+            {
+              "type": "ellipse",
+              "id": "M9U1C",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 31,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 2,
+              "height": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "V5vTZc",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 8,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "sLftD",
+              "layoutPosition": "absolute",
+              "x": 14,
+              "y": 6,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "w80xQM",
+              "layoutPosition": "absolute",
+              "x": 33,
+              "y": 7,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "g2dn3o",
+              "layoutPosition": "absolute",
+              "x": 40,
+              "y": 10,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "krWZB",
+              "layoutPosition": "absolute",
+              "x": 41,
+              "y": 37,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "Ou5ua",
+              "layoutPosition": "absolute",
+              "x": 7,
+              "y": 39,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "gOTxP",
+              "layoutPosition": "absolute",
+              "x": 29,
+              "y": 41,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "H9nptV",
+              "layoutPosition": "absolute",
+              "x": 19,
+              "y": 40,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "uzTbR",
+              "layoutPosition": "absolute",
+              "x": 39,
+              "y": 29,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "W0CqG",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 18,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "doNtS",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 48,
+              "height": 48,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "yBUN4",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "offset": {
+                      "x": 0,
+                      "y": 1
+                    },
+                    "blur": 2
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 11,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.375
+                },
+                {
+                  "type": "frame",
+                  "id": "HuJk2",
+                  "name": "ON MAC Row",
+                  "gap": 1,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "rUPKU",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 5,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "z9dNWp",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 1
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 3,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.65625
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "zPbgd",
+          "layoutPosition": "absolute",
+          "x": 328,
+          "y": 236,
+          "name": "Light 32",
+          "clip": true,
+          "width": 32,
+          "height": 32,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0B1626",
+                "position": 0
+              },
+              {
+                "color": "#05060A",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 7,
+          "stroke": "#2FD5FF44",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "X6bzQ",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 3,
+              "name": "Cyan Core Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FF44",
+                    "position": 0
+                  },
+                  {
+                    "color": "#0A8DB81A",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 26,
+              "height": 26
+            },
+            {
+              "type": "ellipse",
+              "id": "AamLn",
+              "layoutPosition": "absolute",
+              "x": 10,
+              "y": 10,
+              "name": "Radar 96",
+              "width": 12,
+              "height": 12,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "b2MzAF",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 6,
+              "name": "Radar 162",
+              "width": 20,
+              "height": 20,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "U3gvK",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 2,
+              "name": "Radar 232",
+              "width": 29,
+              "height": 29,
+              "stroke": "#2C334588",
+              "strokeWidth": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "d8dbdD",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 16,
+              "name": "Crosshair H",
+              "fill": "#2C334566",
+              "width": 32,
+              "height": 1
+            },
+            {
+              "type": "rectangle",
+              "id": "zsOvE",
+              "layoutPosition": "absolute",
+              "x": 16,
+              "y": 0,
+              "name": "Crosshair V",
+              "fill": "#2C334566",
+              "width": 1,
+              "height": 32
+            },
+            {
+              "type": "ellipse",
+              "id": "co0Ve",
+              "layoutPosition": "absolute",
+              "x": 1,
+              "y": 17,
+              "name": "Galaxy Ring Outer Glow",
+              "rotation": 24.000000000000004,
+              "width": 27,
+              "height": 10,
+              "stroke": "#2FD5FF55",
+              "strokeWidth": 2
+            },
+            {
+              "type": "ellipse",
+              "id": "w7wyx",
+              "layoutPosition": "absolute",
+              "x": 1,
+              "y": 17,
+              "name": "Galaxy Ring Crisp",
+              "rotation": 24.000000000000004,
+              "width": 27,
+              "height": 10,
+              "stroke": "#2FD5FF",
+              "strokeWidth": 1.5
+            },
+            {
+              "type": "ellipse",
+              "id": "PwOAp",
+              "layoutPosition": "absolute",
+              "x": 4,
+              "y": 17,
+              "name": "Galaxy Ring Inner",
+              "rotation": 24.000000000000004,
+              "width": 23,
+              "height": 8,
+              "stroke": "#EEF1F655",
+              "strokeWidth": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "XGGJh",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 9,
+              "name": "Amber Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB020DD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB02000",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "x30Kyu",
+              "layoutPosition": "absolute",
+              "x": 28,
+              "y": 10,
+              "name": "Amber Server Node",
+              "fill": "#FFD57E",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "PSikk",
+              "layoutPosition": "absolute",
+              "x": 2,
+              "y": 20,
+              "name": "Cyan Server Node Glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#2FD5FFDD",
+                    "position": 0
+                  },
+                  {
+                    "color": "#2FD5FF00",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 4,
+              "height": 4
+            },
+            {
+              "type": "ellipse",
+              "id": "XFdVS",
+              "layoutPosition": "absolute",
+              "x": 3,
+              "y": 21,
+              "name": "Cyan Server Node",
+              "fill": "#D4F6FF",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "A0G4j",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 5,
+              "name": "Star 0",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "nh5UP",
+              "layoutPosition": "absolute",
+              "x": 9,
+              "y": 4,
+              "name": "Star 1",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "WmI2f",
+              "layoutPosition": "absolute",
+              "x": 22,
+              "y": 5,
+              "name": "Star 2",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "SZNfd",
+              "layoutPosition": "absolute",
+              "x": 27,
+              "y": 7,
+              "name": "Star 3",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "tAFB3",
+              "layoutPosition": "absolute",
+              "x": 27,
+              "y": 25,
+              "name": "Star 4",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "K0ghVi",
+              "layoutPosition": "absolute",
+              "x": 5,
+              "y": 26,
+              "name": "Star 5",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "tzDZN",
+              "layoutPosition": "absolute",
+              "x": 20,
+              "y": 27,
+              "name": "Star 6",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "wrDHF",
+              "layoutPosition": "absolute",
+              "x": 13,
+              "y": 26,
+              "name": "Star 7",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "BL9zv",
+              "layoutPosition": "absolute",
+              "x": 26,
+              "y": 19,
+              "name": "Star 8",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "ellipse",
+              "id": "GtXqt",
+              "layoutPosition": "absolute",
+              "x": 6,
+              "y": 12,
+              "name": "Star 9",
+              "fill": "#EEF1F6AA",
+              "width": 1,
+              "height": 1
+            },
+            {
+              "type": "frame",
+              "id": "sZbVF",
+              "layoutPosition": "absolute",
+              "x": 0,
+              "y": 0,
+              "name": "Wordmark Overlay",
+              "width": 32,
+              "height": 32,
+              "layout": "vertical",
+              "gap": 1,
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "B7BkYF",
+                  "name": "SWG",
+                  "fill": "#EEF1F6",
+                  "effect": {
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "color": "#05060AE6",
+                    "blur": 2
+                  },
+                  "content": "SWG",
+                  "lineHeight": 1,
+                  "fontFamily": "Unbounded",
+                  "fontSize": 7,
+                  "fontWeight": "800",
+                  "letterSpacing": -0.25
+                },
+                {
+                  "type": "frame",
+                  "id": "CaHBQ",
+                  "name": "ON MAC Row",
+                  "gap": 1,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "kaw3W",
+                      "name": "Rule",
+                      "fill": "#2FD5FF",
+                      "width": 3,
+                      "height": 1.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "JWg7J",
+                      "name": "ON MAC",
+                      "fill": "#2FD5FF",
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#05060AE6",
+                        "blur": 1
+                      },
+                      "content": "ON MAC",
+                      "fontFamily": "Unbounded",
+                      "fontSize": 2,
+                      "fontWeight": "600",
+                      "letterSpacing": 0.4375
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "themes": {
