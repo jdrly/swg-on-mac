@@ -1,5 +1,6 @@
 # Checks every pull request and every push to main: tracked shell scripts pass shellcheck and
-# macOS /bin/bash 3.2 syntax checks, and GitHub Actions workflows pass actionlint.
+# macOS /bin/bash 3.2 syntax checks, GitHub Actions workflows pass actionlint, C helpers compile
+# cleanly, and the sandbox fixture test suite passes on both Linux and macOS.
 # No secrets and read-only access.
 name: Checks
 
@@ -37,6 +38,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
+      - name: Fixture tests (Linux)
+        run: FIXTURE_ROOT="$RUNNER_TEMP/fixtures" scripts/test-fixtures.sh
+
+      - name: Sandbox helper checks (Linux)
+        run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh sandbox-isolation
+
   bash-syntax:
     runs-on: macos-26
     timeout-minutes: 10
@@ -55,3 +62,7 @@ jobs:
             done
             exit "$bad"
           }
+
+      # Exercise real macOS /bin/bash 3.2, Apple plutil, and C helper compilation in a sandbox.
+      - name: Sandbox & fixture tests (macOS)
+        run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh
