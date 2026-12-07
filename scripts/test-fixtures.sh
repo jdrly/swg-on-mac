@@ -11,7 +11,7 @@
 #
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
-#   prefix-lifecycle-and-installer collect-logs-redaction protocol-and-self
+#   prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -23,7 +23,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings prefix-lifecycle-and-installer collect-logs-redaction protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -416,7 +416,15 @@ fx_prefix_lifecycle_and_installer() {
   check "prefix/.engine-stamp records d3dx_installed=true" grep -qx 'd3dx_installed=true' "$prefix/.engine-stamp"
   check "d3dx9_31.dll installed into system32" test -f "$prefix/drive_c/windows/system32/d3dx9_31.dll"
   check "user.reg records d3dx9_31 override" grep -q '"d3dx9_31"="native,builtin"' "$prefix/user.reg"
+  check "user.reg enables RawMouseWhenCursorHidden" grep -q '"RawMouseWhenCursorHidden"="y"' "$prefix/user.reg"
+  check "user.reg enables IgnoreStaleCursorWarps alongside RawMouseWhenCursorHidden" grep -q '"IgnoreStaleCursorWarps"="y"' "$prefix/user.reg"
   check "sandbox Wine ran with HOME inside SWG_ON_MAC_ROOT" grep -q "WINE HOME=$SWG_ON_MAC_ROOT/home " "$ROOT/stub-wine-trace.log"
+
+  # Toggling mouse.rawMouseLook updates both RawMouseWhenCursorHidden and IgnoreStaleCursorWarps
+  /bin/bash "$SWG_SH" server-set "$id" mouse.rawMouseLook false >/dev/null
+  check "disabling mouse.rawMouseLook clears RawMouseWhenCursorHidden" grep -q '"RawMouseWhenCursorHidden"="n"' "$prefix/user.reg"
+  check "disabling mouse.rawMouseLook clears IgnoreStaleCursorWarps" grep -q '"IgnoreStaleCursorWarps"="n"' "$prefix/user.reg"
+  /bin/bash "$SWG_SH" server-set "$id" mouse.rawMouseLook true >/dev/null
 
   # In-place repair on driver switch (must NOT delete prefix/)
   printf 'keep-prefix' >"$prefix/in-place-sentinel"
@@ -607,7 +615,238 @@ EOF
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 7: protocol-and-self
+# --- Group 7: driver-pins (check-d9mt-pin.sh and check-mullion-pin.sh on planted trees)
+fx_pin_run() {
+  local script=$1 d=$2
+  shift 2
+  rm -f "$d/gh/asked.txt" "$d/gh/runs.n"
+  FX_PIN_RC=0
+  PIN_ROOT="$d/tree" GH="$d/gh/gh" FX_PIN="$d/gh" PIN_RETRY_SLEEP=0 PIN_POLL_SLEEP=0 \
+    /bin/bash "$script" "$@" >"$d/out.txt" 2>&1 || FX_PIN_RC=$?
+}
+
+fx_pin_asked() {
+  if [ -f "$1/gh/asked.txt" ]; then wc -l <"$1/gh/asked.txt" | tr -d ' '; else echo 0; fi
+}
+
+fx_pin_runs() {
+  printf '{"workflow_runs":[{"status":"%s","conclusion":%s,"event":"%s","html_url":"https://github.example/runs/%s"}]}\n' \
+    "$1" "$2" "$3" "$4"
+}
+
+fx_mlp_tree() {
+  local d=$1 commit=$2 title="${3:-Mullion (jdrly/mullion ${2:0:7})}"
+  mkdir -p "$d/tree/src"
+  cat >"$d/tree/src/swg.sh" <<EOF
+MULLION_COMMIT="$commit"
+MULLION_TITLE="$title"
+MULLION_URL="https://github.com/jdrly/mullion/releases/download/swtor-builds/mullion-swtor-$commit.tar.xz"
+MULLION_API_URL="https://api.github.com/repos/jdrly/mullion/releases/assets/42"
+MULLION_SIZE=1000
+MULLION_SHA256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+EOF
+}
+
+fx_driver_pins() {
+  check "driver-pins: jq is available for stand-in gh" command -v jq >/dev/null 2>&1
+
+  # --- d9mt-pin
+  local d="$ROOT/driver-pins/d9mt" g="$ROOT/driver-pins/d9mt/gh"
+  local pin="1111111111111111111111111111111111111111"
+  local d9script="$REPO/scripts/check-d9mt-pin.sh"
+  mkdir -p "$d/tree/scripts" "$d/tree/prebuilt/d9mt" "$g"
+  cat >"$g/gh" <<'GH'
+#!/bin/bash
+[ "${1:-}" = api ] && [ "${2:-}" = --jq ] && [ $# = 4 ] || { echo "stand-in gh: unexpected args: $*" >&2; exit 64; }
+filter=$3 path=$4
+echo "$path" >>"$FX_PIN/asked.txt"
+case "$path" in
+  repos/jdrly/d9mt/compare/*...main) f=main ;;
+  repos/jdrly/d9mt/compare/45fcedb7e9e99bf4950d7d489337cab45502bacc...*) f=ci ;;
+  repos/jdrly/d9mt/actions/workflows/checks.yml/runs\?head_sha=*)
+    n=$(( $(cat "$FX_PIN/runs.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FX_PIN/runs.n"
+    f=runs; [ ! -f "$FX_PIN/runs.$n" ] || f=runs.$n ;;
+  *) echo "stand-in gh: unexpected path: $path" >&2; exit 64 ;;
+esac
+[ -f "$FX_PIN/$f" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+[ -s "$FX_PIN/$f" ] || { echo "unexpected end of JSON input" >&2; exit 1; }
+case "$(head -n 1 "$FX_PIN/$f")" in
+  "HTTP "*) echo "gh: planted error ($(head -n 1 "$FX_PIN/$f"))" >&2; exit 1 ;;
+esac
+exec jq -r "$filter" "$FX_PIN/$f"
+GH
+  chmod 755 "$g/gh"
+
+  echo "COMMIT=$pin" >"$d/tree/scripts/build-d9mt.sh"
+  echo "1111111" >"$d/tree/prebuilt/d9mt/VERSION"
+  echo '{"status":"ahead"}' >"$g/main"
+  echo '{"status":"ahead"}' >"$g/ci"
+
+  fx_pin_runs completed '"success"' push 1 >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: on main with green push run passes" test "$FX_PIN_RC" = 0
+  check "d9mt-pin: queried exact commit runs" grep -qx "repos/jdrly/d9mt/actions/workflows/checks.yml/runs?head_sha=$pin&per_page=100" "$g/asked.txt"
+
+  # prebuilt/d9mt absent: passes by default, fails with --require-prebuilt
+  rm -rf "$d/tree/prebuilt/d9mt"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: missing prebuilt/d9mt passes without --require-prebuilt" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -q 'skipping VERSION check' \"$d/out.txt\""
+  fx_pin_run "$d9script" "$d" --require-prebuilt
+  check "d9mt-pin: missing prebuilt/d9mt fails with --require-prebuilt before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$d")\" = 0 ]"
+
+  # prebuilt/d9mt exists without VERSION or with wrong VERSION: fails before GitHub
+  mkdir -p "$d/tree/prebuilt/d9mt"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: prebuilt/d9mt dir without VERSION fails before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$d")\" = 0 ]"
+  echo "2222222" >"$d/tree/prebuilt/d9mt/VERSION"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: mismatched prebuilt/d9mt/VERSION fails before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && grep -q 'is not the pin' \"$d/out.txt\" && [ \"$(fx_pin_asked "$d")\" = 0 ]"
+  echo "1111111" >"$d/tree/prebuilt/d9mt/VERSION"
+
+  fx_pin_runs completed '"success"' pull_request 2 >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: PR-only green run fails" bash -c "[ \"$FX_PIN_RC\" = 1 ] && grep -q 'has no green run of the pin' \"$d/out.txt\""
+
+  fx_pin_runs completed '"failure"' push 3 >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: failed push run fails and names URL" bash -c "[ \"$FX_PIN_RC\" = 1 ] && grep -qx '\[d9mt pin\]   push: failure https://github.example/runs/3' \"$d/out.txt\""
+
+  printf '{"workflow_runs":[{"status":"completed","conclusion":"cancelled","event":"push","html_url":"https://github.example/runs/4"},{"status":"completed","conclusion":"success","event":"workflow_dispatch","html_url":"https://github.example/runs/5"}]}\n' >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: workflow_dispatch green run passes" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -q 'https://github.example/runs/5\$' \"$d/out.txt\""
+
+  fx_pin_runs in_progress null push 6 >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: in-progress run without --wait exits 2 (NO VERDICT)" bash -c "[ \"$FX_PIN_RC\" = 2 ] && grep -q 'NO VERDICT' \"$d/out.txt\""
+  cp "$g/runs" "$g/runs.1"
+  fx_pin_runs completed '"success"' push 6 >"$g/runs.2"
+  fx_pin_run "$d9script" "$d" --wait 1
+  check "d9mt-pin: in-progress then green with --wait passes" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -q 'still going' \"$d/out.txt\""
+  rm -f "$g/runs.1" "$g/runs.2"
+
+  echo "HTTP 502" >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: HTTP 502 retries 3 times and exits 2 without FAIL" bash -c "[ \"$FX_PIN_RC\" = 2 ] && [ \"$(fx_pin_asked "$d")\" = 5 ] && ! grep -q FAIL \"$d/out.txt\""
+
+  echo '{"status":"behind"}' >"$g/ci"
+  rm -f "$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: commit older than CI passes without querying runs" bash -c "[ \"$FX_PIN_RC\" = 0 ] && [ \"$(fx_pin_asked "$d")\" = 2 ]"
+  echo '{"status":"ahead"}' >"$g/ci"
+
+  echo '{"status":"diverged"}' >"$g/main"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: commit diverged from main fails" test "$FX_PIN_RC" = 1
+  echo "HTTP 404" >"$g/main"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: 404 fails on first attempt" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$d")\" = 1 ]"
+  echo '{"status":"ahead"}' >"$g/main"
+
+  echo "COMMIT=1111111" >"$d/tree/scripts/build-d9mt.sh"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: short COMMIT fails before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$d")\" = 0 ]"
+
+  # Repo's committed scripts/build-d9mt.sh pin
+  rm -rf "$d/tree"
+  mkdir -p "$d/tree/scripts"
+  cp "$REPO/scripts/build-d9mt.sh" "$d/tree/scripts/"
+  fx_pin_runs completed '"success"' push 7 >"$g/runs"
+  fx_pin_run "$d9script" "$d"
+  check "d9mt-pin: repo scripts/build-d9mt.sh COMMIT is valid 40-hex" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -Eq '^\[d9mt pin\] pin [0-9a-f]{40}' \"$d/out.txt\""
+
+  # --- mullion-pin
+  local md="$ROOT/driver-pins/mullion" mg="$ROOT/driver-pins/mullion/gh"
+  local mlscript="$REPO/scripts/check-mullion-pin.sh"
+  local sha_a="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  mkdir -p "$mg"
+  cat >"$mg/gh" <<'GH'
+#!/bin/bash
+[ "${1:-}" = api ] && [ "${2:-}" = --jq ] && [ $# = 4 ] || { echo "stand-in gh: unexpected args: $*" >&2; exit 64; }
+filter=$3 path=$4
+echo "$path" >>"$FX_PIN/asked.txt"
+case "$path" in
+  repos/jdrly/mullion/compare/*...swtor-on-mac) f=branch ;;
+  repos/jdrly/mullion/releases/assets/*) f=asset ;;
+  repos/jdrly/mullion/actions/workflows/swtor.yml/runs\?head_sha=*)
+    n=$(( $(cat "$FX_PIN/runs.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FX_PIN/runs.n"
+    f=runs; [ ! -f "$FX_PIN/runs.$n" ] || f=runs.$n ;;
+  *) echo "stand-in gh: unexpected path: $path" >&2; exit 64 ;;
+esac
+[ -f "$FX_PIN/$f" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+[ -s "$FX_PIN/$f" ] || { echo "unexpected end of JSON input" >&2; exit 1; }
+case "$(head -n 1 "$FX_PIN/$f")" in
+  "HTTP "*) echo "gh: planted error ($(head -n 1 "$FX_PIN/$f"))" >&2; exit 1 ;;
+esac
+exec jq -r "$filter" "$FX_PIN/$f"
+GH
+  chmod 755 "$mg/gh"
+
+  fx_mlp_tree "$md" "$pin"
+  echo '{"status":"ahead"}' >"$mg/branch"
+  printf '{"name":"mullion-swtor-%s.tar.xz","size":1000,"digest":"sha256:%s"}\n' "$pin" "$sha_a" >"$mg/asset"
+  fx_pin_runs completed '"success"' push 1 >"$mg/runs"
+
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: on swtor-on-mac with matching asset and green push run passes" test "$FX_PIN_RC" = 0
+  check "mullion-pin: queried exact commit runs and asset" bash -c "grep -qx 'repos/jdrly/mullion/actions/workflows/swtor.yml/runs?head_sha=$pin&per_page=100' \"$mg/asked.txt\" && grep -qx 'repos/jdrly/mullion/releases/assets/42' \"$mg/asked.txt\""
+
+  fx_pin_runs completed '"failure"' push 2 >"$mg/runs"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: failed push run fails and names URL" bash -c "[ \"$FX_PIN_RC\" = 1 ] && grep -qx '\[Mullion pin\]   push: failure https://github.example/runs/2' \"$md/out.txt\""
+
+  fx_pin_runs completed '"success"' pull_request 3 >"$mg/runs"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: PR-only green run fails" test "$FX_PIN_RC" = 1
+
+  fx_pin_runs completed '"success"' workflow_dispatch 4 >"$mg/runs"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: workflow_dispatch-only green run fails" test "$FX_PIN_RC" = 1
+
+  fx_pin_runs in_progress null push 5 >"$mg/runs"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: in-progress run without --wait exits 2 (NO VERDICT)" bash -c "[ \"$FX_PIN_RC\" = 2 ] && grep -q 'NO VERDICT' \"$md/out.txt\""
+  cp "$mg/runs" "$mg/runs.1"
+  fx_pin_runs completed '"success"' push 5 >"$mg/runs.2"
+  fx_pin_run "$mlscript" "$md" --wait 1
+  check "mullion-pin: in-progress then green with --wait passes" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -q 'still going' \"$md/out.txt\""
+  rm -f "$mg/runs.1" "$mg/runs.2"
+  fx_pin_runs completed '"success"' push 1 >"$mg/runs"
+
+  printf '{"name":"mullion-swtor-%s.tar.xz","size":1001,"digest":"sha256:%s"}\n' "$pin" "$sha_a" >"$mg/asset"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: mismatched asset size fails" test "$FX_PIN_RC" = 1
+  printf '{"name":"mullion-swtor-%s.tar.xz","size":1000,"digest":"sha256:%s"}\n' "$pin" "$sha_a" >"$mg/asset"
+
+  echo '{"status":"diverged"}' >"$mg/branch"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: commit diverged from swtor-on-mac fails" test "$FX_PIN_RC" = 1
+  rm -f "$mg/branch"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: network failure retries 3 times and exits 2" bash -c "[ \"$FX_PIN_RC\" = 2 ] && [ \"$(fx_pin_asked "$md")\" = 3 ] && ! grep -q FAIL \"$md/out.txt\""
+  echo '{"status":"ahead"}' >"$mg/branch"
+
+  fx_mlp_tree "$md" "$pin" "Mullion (jdrly/mullion 2222222)"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: mismatched MULLION_TITLE fails before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$md")\" = 0 ]"
+
+  fx_mlp_tree "$md" "1111111"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: short MULLION_COMMIT fails before GitHub" bash -c "[ \"$FX_PIN_RC\" = 1 ] && [ \"$(fx_pin_asked "$md")\" = 0 ]"
+
+  # Repo's committed src/swg.sh MULLION_* pin lines
+  rm -rf "$md/tree"
+  mkdir -p "$md/tree/src"
+  cp "$REPO/src/swg.sh" "$md/tree/src/"
+  local repo_pin repo_size repo_sha
+  repo_pin="$(sed -n 's/^MULLION_COMMIT=//p' "$REPO/src/swg.sh" | head -n 1 | tr -d '"')"
+  repo_size="$(sed -n 's/^MULLION_SIZE=//p' "$REPO/src/swg.sh" | head -n 1 | tr -d '"')"
+  repo_sha="$(sed -n 's/^MULLION_SHA256=//p' "$REPO/src/swg.sh" | head -n 1 | tr -d '"')"
+  printf '{"name":"mullion-swtor-%s.tar.xz","size":%s,"digest":"sha256:%s"}\n' "$repo_pin" "$repo_size" "$repo_sha" >"$mg/asset"
+  fx_pin_run "$mlscript" "$md"
+  check "mullion-pin: repo src/swg.sh MULLION_* lines agree" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -Eqx '\[Mullion pin\] pin [0-9a-f]{40}' \"$md/out.txt\""
+}
+
+# --- Group 8: protocol-and-self
 fx_protocol_and_self() {
   local out
   out="$(/bin/bash "$SWG_SH" unknown-command 2>&1 || true)"
@@ -626,6 +865,7 @@ for g in $FX_GROUPS; do
     drivers-and-settings) fx_drivers_and_settings ;;
     prefix-lifecycle-and-installer) fx_prefix_lifecycle_and_installer ;;
     collect-logs-redaction) fx_collect_logs_redaction ;;
+    driver-pins) fx_driver_pins ;;
     protocol-and-self) fx_protocol_and_self ;;
   esac
 done
