@@ -449,17 +449,29 @@ fx_prefix_lifecycle_and_installer() {
   check "re-running installer preserves existing game files" test -f "$APP_SUP/servers/$id/game/user.cfg"
   check "re-running installer does not create duplicate server" test "$(/bin/bash "$SWG_SH" server-list | wc -l | tr -d ' ')" = "1"
 
-  # Reset Wine Prefix safety: nested drive_c items, warning names all items, --confirm gate, --preserve-drive-c
+  # Reset Wine Prefix safety: nested drive_c items, duplicate folder names across locations,
+  # atomic pre-move validation (no partial move), --confirm gate, and --preserve-drive-c
   mkdir -p "$prefix/drive_c/Program Files/InfinityApp/bin" \
+           "$prefix/drive_c/users/crossover/AppData/Roaming/InfinityApp" \
            "$prefix/drive_c/users/crossover/AppData/Local/InfinityData" \
            "$prefix/drive_c/SWGCustom" \
            "$CACHES/shaders/$id/mullion"
   printf 'MZ-dc' >"$prefix/drive_c/Program Files/InfinityApp/bin/InfinityLauncher.exe"
   printf 'MZ-client' >"$prefix/drive_c/Program Files/InfinityApp/SwgClient_r.exe"
   printf 'game-tre' >"$prefix/drive_c/Program Files/InfinityApp/data.tre"
+  printf '{"opt":1}\n' >"$prefix/drive_c/users/crossover/AppData/Roaming/InfinityApp/settings.json"
   printf 'save-dat' >"$prefix/drive_c/users/crossover/AppData/Local/InfinityData/save.dat"
   printf 'custom-tre' >"$prefix/drive_c/SWGCustom/mod.tre"
   printf 'cached-shader' >"$CACHES/shaders/$id/mullion/shader.bin"
+
+  # Unrewritten C:/windows/... entry point must refuse BEFORE moving any drive_c folder
+  /bin/bash "$SWG_SH" server-update "$id" \
+    --launcher "C:/windows/unlisted-launcher.exe" >/dev/null
+  check_fail "preserve refuses unrewritten C:/windows entry before moving anything" \
+    /bin/bash "$SWG_SH" reset-prefix "$id" --confirm --preserve-drive-c
+  check "no partial move occurred when preserve pre-check failed" \
+    test -f "$prefix/drive_c/Program Files/InfinityApp/data.tre"
+
   /bin/bash "$SWG_SH" server-update "$id" \
     --launcher "C:/Program Files/InfinityApp/bin/InfinityLauncher.exe" \
     --direct-client "C:/Program Files/InfinityApp/SwgClient_r.exe" >/dev/null
@@ -467,7 +479,7 @@ fx_prefix_lifecycle_and_installer() {
   out="$(/bin/bash "$SWG_SH" reset-prefix "$id" 2>&1 || true)"
   check "reset-prefix without --confirm refuses and warns about drive_c" grep -q 'prefix/drive_c/' <<<"$out"
   check "reset-prefix warning lists top-level drive_c/SWGCustom" grep -q 'drive_c:SWGCustom' <<<"$out"
-  check "reset-prefix warning lists last item (AppData/Local/InfinityData)" grep -q 'AppData/Local/InfinityData' <<<"$out"
+  check "reset-prefix warning lists last item (AppData/Roaming/InfinityApp)" grep -q 'AppData/Roaming/InfinityApp' <<<"$out"
   check "unconfirmed reset-prefix keeps prefix intact" test -f "$prefix/in-place-sentinel"
 
   /bin/bash "$SWG_SH" reset-prefix "$id" --confirm --preserve-drive-c >/dev/null
@@ -476,6 +488,7 @@ fx_prefix_lifecycle_and_installer() {
   check "confirmed reset-prefix preserves managed game/user.cfg" test -f "$APP_SUP/servers/$id/game/user.cfg"
   check "--preserve-drive-c moves entire InfinityApp dir including data.tre" test -f "$APP_SUP/servers/$id/game/InfinityApp/data.tre"
   check "--preserve-drive-c moves nested launcher binary" test -f "$APP_SUP/servers/$id/game/InfinityApp/bin/InfinityLauncher.exe"
+  check "--preserve-drive-c disambiguates same-name AppData/Roaming/InfinityApp" test -f "$APP_SUP/servers/$id/game/InfinityApp (AppData Roaming)/settings.json"
   check "--preserve-drive-c moves AppData/Local/InfinityData" test -f "$APP_SUP/servers/$id/game/InfinityData/save.dat"
   check "--preserve-drive-c moves top-level drive_c/SWGCustom" test -f "$APP_SUP/servers/$id/game/SWGCustom/mod.tre"
   check "--preserve-drive-c updates launcher.executable" grep -qx 'launcher_executable=InfinityApp/bin/InfinityLauncher.exe' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id")"
