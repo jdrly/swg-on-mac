@@ -1,6 +1,7 @@
 # Checks every pull request and every push to main: tracked shell scripts pass shellcheck and
 # macOS /bin/bash 3.2 syntax checks, GitHub Actions workflows pass actionlint, C helpers compile
-# cleanly, and the sandbox fixture test suite passes on both Linux and macOS.
+# cleanly, the sandbox fixture test suite passes on both Linux and macOS, and the d9mt and Mullion
+# driver pins are verified green against upstream CI.
 # No secrets and read-only access.
 name: Checks
 
@@ -66,3 +67,34 @@ jobs:
       # Exercise real macOS /bin/bash 3.2, Apple plutil, and C helper compilation in a sandbox.
       - name: Sandbox & fixture tests (macOS)
         run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh
+
+  # Verify the pinned d9mt commit (scripts/build-d9mt.sh COMMIT, and prebuilt/d9mt/VERSION when
+  # present) is on jdrly/d9mt's main and passed d9mt's own Checks workflow.
+  d9mt-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The d9mt pin is green on d9mt's main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-d9mt-pin.sh --wait 45
+
+  # Verify the pinned Mullion commit (MULLION_* in src/swg.sh) is on jdrly/mullion's swtor-on-mac
+  # branch, its asset matches MULLION_SIZE and MULLION_SHA256, and the fork's SWTOR workflow has a
+  # green push run of that commit.
+  mullion-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The Mullion pin is green on jdrly/mullion's swtor-on-mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-mullion-pin.sh --wait 45

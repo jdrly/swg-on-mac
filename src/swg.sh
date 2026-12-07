@@ -44,6 +44,8 @@ CHANNEL="${CHANNEL:-release}"
 # --- Active Wine engine descriptor (ADR 0003: engine-agnostic boundary)
 # Initial macOS 26+ baseline: CrossOver 26.3 x86_64 WoW64 with x87sidecar under Rosetta.
 ENGINE_ID="cx-26.3.0-8-x86_64"
+# shellcheck disable=SC2034 # read by scripts/build-winemac.sh and scripts/build-ntdll.sh
+ENGINE_NAME="cx-26.3.0-8"
 ENGINE_ARCH="x86_64"
 ENGINE_TITLE="CrossOver 26.3 (Wine 11.0)"
 ENGINE_URL="https://github.com/jdrly/wine-engine/releases/download/cx-26.3.0-8/wine-cx-26.3.0-8-macos-x86_64.tar.xz"
@@ -52,6 +54,32 @@ ENGINE_SIZE=234978748
 ENGINE_SHA256="1976c3310a1f8be2f8e9a46fcb524f77b4316df3d281d94af2c8542bef60456d"
 ENGINE_LOADER_SHA256="2100dea802b2c560ba5d719c20ba1fcc1c8a09daf66580a4da6dd48e552d5a05"
 ENGINE_NTDLL_SHA256="f1ca0f092c9435299bb06f2e6e9c92b52b4b0ab5016a42c1a4ce01ccc18c9f4a"
+# Stock Mac driver files in the cx-26.3.0-8 archive (verified by scripts/build-winemac.sh).
+# shellcheck disable=SC2034 # read by scripts/build-winemac.sh
+ENGINE_WINEMAC_SHA256="e0ed7ac7405c21ae5644370aec778ff333c8ef6c27e45e6dd739ee83ad422001"
+# shellcheck disable=SC2034 # read by scripts/build-winemac.sh
+ENGINE_WINEMAC_PE64_SHA256="eff4337246760e5752fe4bd19d729c860e8be0763f73f8787bb6543fcee9b43d"
+# shellcheck disable=SC2034 # read by scripts/build-winemac.sh
+ENGINE_WINEMAC_PE32_SHA256="2de18f69739238fa5c6e1c4e9def2c153a7d96dd8502019d39778dc47a103054"
+
+# Mullion (Direct3D 10/11/12 -> Metal, ADR 0002): pinned x86_64 build from jdrly/mullion's
+# swtor-on-mac branch, verified against CI by scripts/check-mullion-pin.sh and bundled into
+# Contents/Resources/mullion/ at app build time (never downloaded at runtime).
+# shellcheck disable=SC2034 # read by build.sh and scripts/check-mullion-pin.sh
+MULLION_COMMIT="6ef43e235112917c637085a277b782d1332f848b"
+# shellcheck disable=SC2034 # read by scripts/check-mullion-pin.sh
+MULLION_TITLE="Mullion (jdrly/mullion 6ef43e2)"
+# shellcheck disable=SC2034 # read by build.sh and scripts/check-mullion-pin.sh
+MULLION_URL="https://github.com/jdrly/mullion/releases/download/swtor-builds/mullion-swtor-6ef43e235112917c637085a277b782d1332f848b.tar.xz"
+# shellcheck disable=SC2034 # read by scripts/check-mullion-pin.sh
+MULLION_API_URL="https://api.github.com/repos/jdrly/mullion/releases/assets/843240590"
+# shellcheck disable=SC2034 # read by scripts/check-mullion-pin.sh
+MULLION_SIZE=9210364
+# shellcheck disable=SC2034 # read by build.sh and scripts/check-mullion-pin.sh
+MULLION_SHA256="357a3c5e31eaf898efcae2fa126759302e644a784af9d4d3f4c8bfcf637aad92"
+MULLION_FILES="x86_64-windows/d3d10core.dll x86_64-windows/d3d11.dll x86_64-windows/d3d12.dll
+x86_64-windows/d3d12core.dll x86_64-windows/dxgi.dll x86_64-windows/winemetal.dll
+x86_64-unix/winemetal.so"
 
 # Microsoft DirectX 9 helper DLL (d3dx9_31.dll, October 2006 x64): downloaded on demand
 # from Microsoft / winetricks mirror, verified by SHA-256, never redistributed in this repo.
@@ -1263,6 +1291,7 @@ apply_prefix_registry() {
   set_reg "$prefix" 'Software\\Wine\\Mac Driver' RetinaMode "$([ "$INST_RETINA" = "true" ] && echo y || echo n)"
   set_reg "$prefix" 'Software\\Wine\\Mac Driver' PhysicalKeyboard "$([ "$INST_PHYS_KEYS" = "true" ] && echo y || echo n)"
   set_reg "$prefix" 'Software\\Wine\\Mac Driver' RawMouseWhenCursorHidden "$([ "$INST_RAW_MOUSE" = "true" ] && echo y || echo n)"
+  set_reg "$prefix" 'Software\\Wine\\Mac Driver' IgnoreStaleCursorWarps "$([ "$INST_RAW_MOUSE" = "true" ] && echo y || echo n)"
   set_reg "$prefix" 'Software\\Wine\\Mac Driver' RawMouseGameControllerScale "$INST_MOUSE_SPEED"
   set_reg "$prefix" 'Software\\Wine\\Mac Driver' NativeFullscreen "$([ "$INST_NATIVE_FS" = "true" ] && echo y || echo n)"
   set_reg "$prefix" 'Software\\Wine\\X11 Driver' EmulateModeset y
@@ -1422,9 +1451,7 @@ apply_engine_overlays() {
 
   # Bundled Mullion into the engine's dxgi/dxmt tree (keeps d9mt's main bridge isolated)
   if [ -d "$RES/mullion" ] && [ -d "$ed/lib/wine/dxgi/dxmt" ]; then
-    for f in x86_64-windows/d3d10core.dll x86_64-windows/d3d11.dll x86_64-windows/d3d12.dll \
-             x86_64-windows/d3d12core.dll x86_64-windows/dxgi.dll x86_64-windows/winemetal.dll \
-             x86_64-unix/winemetal.so; do
+    for f in $MULLION_FILES; do
       [ -f "$RES/mullion/$f" ] || continue
       case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
       copy_atomic "$RES/mullion/$f" "$ed/lib/wine/dxgi/dxmt/$f" "$mode"
