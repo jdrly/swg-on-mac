@@ -1,7 +1,8 @@
 # Checks every pull request and every push to main: tracked shell scripts pass shellcheck and
 # macOS /bin/bash 3.2 syntax checks, GitHub Actions workflows pass actionlint, C helpers compile
-# cleanly, the sandbox fixture test suite passes on both Linux and macOS, and the d9mt and Mullion
-# driver pins are verified green against upstream CI.
+# cleanly, the sandbox fixture test suite passes on both Linux and macOS, the d9mt and Mullion
+# driver pins are verified green against upstream CI, and the native SwiftUI macOS app bundle
+# (plus dev-build compile check) builds and verifies cleanly.
 # No secrets and read-only access.
 name: Checks
 
@@ -98,3 +99,81 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/check-mullion-pin.sh --wait 45
+
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build release app bundle
+        run: ./build.sh
+
+      - name: Development build compiles
+        run: SWG_ON_MAC_COMPILE_ONLY=1 SWG_ON_MAC_VERSION=0.1.0-dev.1 ./build.sh
+
+      - name: Verify app bundle structure, Info.plist, and Mach-O targets
+        run: |
+          app="dist/SWG on Mac.app"
+          find "$app" -name Info.plist -print0 | xargs -0 plutil -lint -s
+          for f in \
+            Contents/MacOS/SWGonMac \
+            Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle \
+            Contents/Resources/swg.sh \
+            Contents/Resources/collect-logs.sh \
+            Contents/Resources/wine-wrapper.sh \
+            Contents/Resources/helpers/hold-launcher \
+            Contents/Resources/helpers/setsid-exec \
+            Contents/Resources/Fonts/Unbounded-Variable.ttf \
+            Contents/Resources/Fonts/JetBrainsMono-Variable.ttf \
+            Contents/Resources/Assets.car \
+            Contents/Resources/AppIcon.icns \
+            Contents/Resources/app.properties \
+            Contents/Resources/VERSIONS \
+            Contents/Resources/Licenses/SWG-on-Mac-LICENSE.txt \
+            Contents/Resources/Licenses/sparkle/LICENSE \
+            Contents/Resources/Licenses/fonts/Unbounded-OFL.txt \
+            Contents/Resources/Licenses/fonts/JetBrainsMono-OFL.txt \
+            Contents/Resources/Licenses/README.txt; do
+            [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+          done
+
+          # Verify optional driver / winemac / notice artifacts whenever present in repo
+          if [ -d prebuilt/d9mt ]; then
+            for f in Contents/Resources/d9mt/d3d9.dll Contents/Resources/d9mt/winemetal.so Contents/Resources/Licenses/d9mt/LICENSE; do
+              [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+            done
+          fi
+          if [ -d prebuilt/winemac ]; then
+            for f in Contents/Resources/wine/winemac.so Contents/Resources/Licenses/winemac/COPYING.LIB; do
+              [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+            done
+          fi
+          if [ -f THIRD_PARTY_NOTICES.md ]; then
+            [ -e "$app/Contents/Resources/Licenses/THIRD_PARTY_NOTICES.md" ] || { echo "missing: THIRD_PARTY_NOTICES.md"; exit 1; }
+          fi
+
+          for h in "$app/Contents/Resources/helpers/"*; do
+            [ "$(lipo -archs "$h")" = "x86_64 arm64" ] || { echo "not universal: $h"; exit 1; }
+          done
+
+          # Every Mach-O in the bundle must allow macOS 26.0
+          bad=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q '^Mach-O' || continue
+            m="$(vtool -show-build "$f" 2>/dev/null | awk '/minos/ { print $2; exit }')"
+            if [ -z "$m" ] || [ "${m%%.*}" -gt 26 ]; then
+              echo "needs macOS $m: ${f#"$app"/}"
+              bad=1
+            fi
+          done < <(find "$app" -type f -print0)
+          exit "$bad"
+
+      - name: Smoke test packaged app and backend in empty sandbox
+        run: |
+          out="$(SWG_ON_MAC_ROOT="$RUNNER_TEMP/sandbox" "dist/SWG on Mac.app/Contents/Resources/swg.sh" status)"
+          echo "$out"
+          grep -qx 'server_count=0' <<<"$out"
+          SWG_ON_MAC_ROOT="$RUNNER_TEMP/sandbox" "dist/SWG on Mac.app/Contents/MacOS/SWGonMac" --self-test

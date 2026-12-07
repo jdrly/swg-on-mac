@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="coreGlow" gradientUnits="userSpaceOnUse" cx="512" cy="512" r="420">
+      <stop offset="0" stop-color="#2FD5FF" stop-opacity="0.267"/>
+      <stop offset="0.45" stop-color="#0A8DB8" stop-opacity="0.102"/>
+      <stop offset="1" stop-color="#2FD5FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="512" cy="512" r="420" fill="url(#coreGlow)"/>
+  <circle cx="512" cy="512" r="190.6" fill="none" stroke="#2C3345" stroke-opacity="0.533" stroke-width="2.8"/>
+  <circle cx="512" cy="512" r="322.6" fill="none" stroke="#2C3345" stroke-opacity="0.533" stroke-width="2.8"/>
+  <circle cx="512" cy="512" r="462.6" fill="none" stroke="#2C3345" stroke-opacity="0.533" stroke-width="2.8"/>
+  <rect x="0" y="511" width="1024" height="2.4" fill="#2C3345" fill-opacity="0.4"/>
+  <rect x="511" y="0" width="2.4" height="1024" fill="#2C3345" fill-opacity="0.4"/>
+  <circle cx="187" cy="171" r="3" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="298" cy="126" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="714.5" cy="154.5" r="2.5" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="862" cy="218" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="875" cy="787" r="3" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="150.5" cy="826.5" r="2.5" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="626" cy="870" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="410" cy="846" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="826" cy="610" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+  <circle cx="194" cy="394" r="2" fill="#EEF1F6" fill-opacity="0.667"/>
+</svg>
