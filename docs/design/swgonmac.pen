@@ -4040,7 +4040,7 @@
                       "id": "W74O8f",
                       "name": "Link Label",
                       "fill": "$fg",
-                      "content": "Link Existing SWG Folder…",
+                      "content": "Link Existing Folder…",
                       "fontFamily": "$font-body",
                       "fontSize": 13,
                       "fontWeight": "500"
@@ -4447,26 +4447,38 @@
                 },
                 {
                   "type": "frame",
-                  "id": "wHqHN",
-                  "name": "Toggle On",
-                  "width": 38,
-                  "height": 22,
-                  "fill": "$accent",
-                  "cornerRadius": 11,
+                  "id": "Op7iF",
+                  "name": "Prefix Fixed Badge",
+                  "fill": "$bg-raised",
+                  "cornerRadius": 4,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
                   "padding": [
-                    0,
-                    3
+                    4,
+                    9
                   ],
-                  "justifyContent": "end",
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "ellipse",
-                      "id": "BxrUp",
-                      "name": "Knob",
-                      "fill": "$on-accent",
-                      "width": 16,
-                      "height": 16
+                      "type": "rectangle",
+                      "id": "BhlPz",
+                      "name": "Pip",
+                      "fill": "$good",
+                      "width": 6,
+                      "height": 6
+                    },
+                    {
+                      "type": "text",
+                      "id": "VBlFw",
+                      "name": "Badge Label",
+                      "fill": "$fg-2",
+                      "content": "ALWAYS ON",
+                      "fontFamily": "$font-mono",
+                      "fontSize": 10,
+                      "fontWeight": "600",
+                      "letterSpacing": 1
                     }
                   ]
                 }
@@ -11715,6 +11727,610 @@
                       "letterSpacing": 0.4375
                     }
                   ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "QM5j9",
+      "x": 1628,
+      "y": 700,
+      "name": "Sheet — Link Existing Folder (Dark)",
+      "theme": {
+        "mode": "dark"
+      },
+      "clip": true,
+      "width": 540,
+      "height": 604,
+      "fill": "$bg-raised",
+      "cornerRadius": 12,
+      "stroke": "$border-strong",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "justifyContent": "space_between",
+      "children": [
+        {
+          "type": "frame",
+          "id": "AWP8z",
+          "name": "Sheet Header",
+          "width": "fill_container",
+          "stroke": "$border",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            18,
+            22,
+            16,
+            22
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "rARcG",
+              "name": "Sheet Title",
+              "fill": "$fg",
+              "content": "Link Existing Folder",
+              "fontFamily": "$font-body",
+              "fontSize": 18,
+              "fontWeight": "700"
+            },
+            {
+              "type": "icon",
+              "id": "Jef8S",
+              "name": "Close Icon",
+              "width": 16,
+              "height": 16,
+              "icon": "x",
+              "library": "lucide",
+              "fill": "$fg-3"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "oev4m",
+          "name": "Sheet Form",
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "gap": 16,
+          "padding": [
+            20,
+            22
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "Z9MXJ",
+              "name": "Folder Pill",
+              "width": "fill_container",
+              "fill": "$surface",
+              "cornerRadius": 6,
+              "stroke": "$border-strong",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                11,
+                14
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Nkfut",
+                  "name": "Folder Left",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "t1Bxo",
+                      "name": "Folder Icon",
+                      "width": 16,
+                      "height": 16,
+                      "icon": "folder-symlink",
+                      "library": "lucide",
+                      "fill": "$accent"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Xc73p",
+                      "name": "Folder Text",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "I12Rf",
+                          "name": "Folder Path",
+                          "fill": "$fg",
+                          "content": "~/Library/Application Support/SWGLonMac/Game",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "eDQxk",
+                          "name": "Folder Note",
+                          "fill": "$fg-3",
+                          "content": "SWGL on Mac detected. Original folder is never moved or modified.",
+                          "fontFamily": "$font-body",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "vPKik",
+                  "name": "Change Folder",
+                  "fill": "$accent",
+                  "content": "Change…",
+                  "fontFamily": "$font-body",
+                  "fontSize": 12,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "LUPqh",
+              "name": "Name Field",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "HeFyV",
+                  "name": "Name Label",
+                  "fill": "$fg",
+                  "content": "Server name",
+                  "fontFamily": "$font-body",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "frame",
+                  "id": "oGqG7",
+                  "name": "Name Input",
+                  "width": "fill_container",
+                  "height": 36,
+                  "fill": "$bg",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "urTtJ",
+                      "name": "Name Value",
+                      "fill": "$fg",
+                      "content": "SWG Legends",
+                      "fontFamily": "$font-body",
+                      "fontSize": 13.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "DuRQN",
+              "name": "Executable Pickers",
+              "width": "fill_container",
+              "gap": 10,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "xKSXt",
+                  "name": "Launcher Field",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "UvJAz",
+                      "name": "Launcher Label",
+                      "fill": "$fg",
+                      "content": "Server launcher",
+                      "fontFamily": "$font-body",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "aaaEx",
+                      "name": "Launcher Select",
+                      "width": "fill_container",
+                      "height": 36,
+                      "fill": "$bg",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "sRUgA",
+                          "name": "Launcher Value",
+                          "fill": "$fg",
+                          "content": "SWGLegendsLauncher.exe",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "fmD8l",
+                          "name": "Launcher Chevrons",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "chevrons-up-down",
+                          "library": "lucide",
+                          "fill": "$fg-3"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "J4VMg",
+                  "name": "Direct Client Field",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "uP7wB",
+                      "name": "Direct Label",
+                      "fill": "$fg",
+                      "content": "Direct game client (optional)",
+                      "fontFamily": "$font-body",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "aWOnP",
+                      "name": "Direct Select",
+                      "width": "fill_container",
+                      "height": 36,
+                      "fill": "$bg",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "h37NxM",
+                          "name": "Direct Value",
+                          "fill": "$fg",
+                          "content": "SwgClient_r.exe",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "DAClv",
+                          "name": "Direct Chevrons",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "chevrons-up-down",
+                          "library": "lucide",
+                          "fill": "$fg-3"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "mHODS",
+              "name": "Driver Field",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "oBDT0",
+                  "name": "Driver Label",
+                  "fill": "$fg",
+                  "content": "Graphics driver",
+                  "fontFamily": "$font-body",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "frame",
+                  "id": "hVwoH",
+                  "name": "Driver Selector",
+                  "width": "fill_container",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Fb5tv",
+                      "name": "Opt DX9",
+                      "width": "fill_container",
+                      "fill": "$accent-soft",
+                      "cornerRadius": 6,
+                      "stroke": "$accent",
+                      "strokeWidth": 1.5,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "padding": [
+                        11,
+                        14
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "BO8Oe",
+                          "name": "Opt1 Title",
+                          "fill": "$accent",
+                          "content": "DirectX 9 (d9mt)",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 12,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "glJwW",
+                          "name": "Opt1 Sub",
+                          "fill": "$fg-2",
+                          "content": "Classic and 64-bit DX9 clients",
+                          "fontFamily": "$font-body",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Gk4ea",
+                      "name": "Opt DX12",
+                      "width": "fill_container",
+                      "fill": "$surface",
+                      "cornerRadius": 6,
+                      "stroke": "$border",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 4,
+                      "padding": [
+                        11,
+                        14
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "g14jh",
+                          "name": "Opt2 Title",
+                          "fill": "$fg-2",
+                          "content": "DirectX 12 (Mullion)",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 12,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "x4I3P1",
+                          "name": "Opt2 Sub",
+                          "fill": "$fg-3",
+                          "content": "Requires macOS 26.4 or later",
+                          "fontFamily": "$font-body",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cZNCs",
+              "name": "Prefix Row",
+              "width": "fill_container",
+              "fill": "$surface",
+              "cornerRadius": 6,
+              "stroke": "$border",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                10,
+                14
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "zJbuV",
+                  "name": "Prefix Text",
+                  "layout": "vertical",
+                  "gap": 2,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "uiiPc",
+                      "name": "Prefix Title",
+                      "fill": "$fg",
+                      "content": "Isolated Wine prefix",
+                      "fontFamily": "$font-body",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "tLCqA",
+                      "name": "Prefix Sub",
+                      "fill": "$fg-3",
+                      "content": "Mounted as S:\\ with separate registry, D3DX and shader cache",
+                      "fontFamily": "$font-body",
+                      "fontSize": 11.5,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "b18xp0",
+                  "name": "Prefix Fixed Badge",
+                  "fill": "$bg-raised",
+                  "cornerRadius": 4,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    4,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "rectangle",
+                      "id": "sSoAP",
+                      "name": "Pip",
+                      "fill": "$good",
+                      "width": 6,
+                      "height": 6
+                    },
+                    {
+                      "type": "text",
+                      "id": "EgNe7",
+                      "name": "Badge Label",
+                      "fill": "$fg-2",
+                      "content": "ALWAYS ON",
+                      "fontFamily": "$font-mono",
+                      "fontSize": 10,
+                      "fontWeight": "600",
+                      "letterSpacing": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "y8CCa",
+          "name": "Sheet Footer",
+          "width": "fill_container",
+          "stroke": "$border",
+          "strokeWidth": {
+            "top": 1
+          },
+          "strokeAlignment": "inner",
+          "gap": 10,
+          "padding": [
+            14,
+            22,
+            16,
+            22
+          ],
+          "justifyContent": "end",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "LEcY8",
+              "name": "Cancel Btn",
+              "height": 36,
+              "fill": "$surface",
+              "cornerRadius": 6,
+              "stroke": "$border-strong",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                0,
+                16
+              ],
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "RboK5",
+                  "name": "Cancel Text",
+                  "fill": "$fg",
+                  "content": "Cancel",
+                  "fontFamily": "$font-body",
+                  "fontSize": 13,
+                  "fontWeight": "500"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "BMenf",
+              "name": "Link Btn",
+              "height": 36,
+              "fill": "$accent",
+              "cornerRadius": 6,
+              "gap": 7,
+              "padding": [
+                0,
+                18
+              ],
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "yZZEL",
+                  "name": "Link Text",
+                  "fill": "$on-accent",
+                  "content": "LINK FOLDER",
+                  "fontFamily": "$font-mono",
+                  "fontSize": 12,
+                  "fontWeight": "700",
+                  "letterSpacing": 1.4
                 }
               ]
             }
