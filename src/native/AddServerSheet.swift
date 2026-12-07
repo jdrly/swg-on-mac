@@ -49,7 +49,7 @@ struct AddServerSheet: View {
   @State private var launchDirectByDefault = false
 
   @State private var serverName = ""
-  @State private var nameEdited = false
+  @State private var lastSuggestedName = ""
   @State private var driver: GraphicsDriver = .d9mt
 
   @State private var sourceError: String?
@@ -138,12 +138,10 @@ struct AddServerSheet: View {
         Button {
           mode = option
           sourceError = nil
-          if !nameEdited {
-            if option == .installer, let url = installerURL {
-              serverName = FolderScanner.suggestedServerName(forInstaller: url.path)
-            } else if option == .linkFolder, let url = folderURL {
-              serverName = FolderScanner.suggestedServerName(forFolder: url.path)
-            }
+          if option == .installer, let url = installerURL {
+            applySuggestedName(FolderScanner.suggestedServerName(forInstaller: url.path))
+          } else if option == .linkFolder, let url = folderURL {
+            applySuggestedName(FolderScanner.suggestedServerName(forFolder: url.path))
           }
         } label: {
           HStack(spacing: 6) {
@@ -309,7 +307,6 @@ struct AddServerSheet: View {
         )
         .focused($nameFocused)
         .onChange(of: serverName) { _, newValue in
-          nameEdited = true
           if nameError != nil, !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameError = nil
           }
@@ -537,7 +534,7 @@ struct AddServerSheet: View {
 
   private func pickFolder() {
     let panel = NSOpenPanel()
-    panel.title = "Choose Existing SWG Folder"
+    panel.title = "Link Existing Folder"
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -585,11 +582,7 @@ struct AddServerSheet: View {
     } else {
       installerSizeText = ""
     }
-    if !nameEdited || serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      serverName = FolderScanner.suggestedServerName(forInstaller: url.path)
-      nameEdited = false
-      nameError = nil
-    }
+    applySuggestedName(FolderScanner.suggestedServerName(forInstaller: url.path))
   }
 
   private func applyFolder(_ url: URL) {
@@ -601,9 +594,14 @@ struct AddServerSheet: View {
     selectedLauncher = detected.launcher ?? (scanned.count == 1 ? scanned[0] : "")
     selectedDirectClient = detected.directClient ?? ""
     launchDirectByDefault = false
-    if !nameEdited || serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      serverName = FolderScanner.suggestedServerName(forFolder: url.path)
-      nameEdited = false
+    applySuggestedName(FolderScanner.suggestedServerName(forFolder: url.path))
+  }
+
+  private func applySuggestedName(_ suggested: String) {
+    let trimmed = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || serverName == lastSuggestedName {
+      serverName = suggested
+      lastSuggestedName = suggested
       nameError = nil
     }
   }

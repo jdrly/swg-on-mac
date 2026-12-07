@@ -480,9 +480,9 @@ enum FolderScanner {
 final class LineReader: @unchecked Sendable {
   private var buffer = Data()
   private let lock = NSLock()
-  private let emit: (String) -> Void
+  private let emit: @Sendable (String) -> Void
 
-  init(emit: @escaping (String) -> Void) { self.emit = emit }
+  init(emit: @escaping @Sendable (String) -> Void) { self.emit = emit }
 
   func feed(_ data: Data) {
     lock.lock()
@@ -534,6 +534,11 @@ final class ServerStore {
     case failed(OperationKind, String)
   }
 
+  struct UnreadableServer: Identifiable, Equatable, Sendable {
+    let id: String
+    let reason: String
+  }
+
   struct TransferProgress: Equatable {
     var label: String
     var done: Int64
@@ -580,11 +585,13 @@ final class ServerStore {
   var status = SystemStatus()
   var loaded = false
   var servers: [ServerInstance] = []
+  var unreadableServers: [UnreadableServer] = []
   var prefixStates: [String: String] = [:]
   var activeServerId: String?
   var settingsServerId: String?
 
   var phase: OperationPhase = .idle
+  var runningServerIds: Set<String> = []
   var stepIndex: Int?
   var step = ""
   var progress: TransferProgress?
@@ -607,6 +614,9 @@ final class ServerStore {
   var updates: Updates?
 
   private var process: Process?
+  private var activeOperationId: UUID?
+  private var runningLaunches: [String: Process] = [:]
+  private var launchErrors: [String: String] = [:]
   private var lastError: String?
   private var doneMessage: String?
   private let script: URL
@@ -620,6 +630,10 @@ final class ServerStore {
   var isBusy: Bool {
     if case .working = phase { return true }
     return false
+  }
+
+  func isPlaying(serverId: String) -> Bool {
+    runningServerIds.contains(serverId)
   }
 
   var appVersion: String { credits["version"] ?? status.version }
@@ -676,33 +690,43 @@ final class ServerStore {
 
     let decoder = JSONDecoder()
     var loadedServers: [ServerInstance] = []
+    var unreadable: [UnreadableServer] = []
     var states: [String: String] = [:]
 
     for id in ids {
       let jsonPath = (parsedStatus.appSupport as NSString).appendingPathComponent("servers/\(id)/instance.json")
-      var instance: ServerInstance?
-      if let data = try? Data(contentsOf: URL(fileURLWithPath: jsonPath)),
-         let decoded = try? decoder.decode(ServerInstance.self, from: data),
-         decoded.schemaVersion == 1
-      {
-        instance = decoded
-      } else {
-        let inspected = await Self.capture(script: scriptURL, arguments: ["server-inspect", id, "--json"])
-        if let data = inspected.data(using: .utf8),
-           let decoded = try? decoder.decode(ServerInstance.self, from: data),
-           decoded.schemaVersion == 1
-        {
-          instance = decoded
-        }
+      guard let data = try? Data(contentsOf: URL(fileURLWithPath: jsonPath)) else {
+        unreadable.append(UnreadableServer(id: id, reason: "Could not read instance.json."))
+        continue
       }
-      if let instance {
-        loadedServers.append(instance)
-        states[instance.id] = FolderScanner.prefixState(server: instance, status: parsedStatus)
+      if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         let sv = obj["schemaVersion"] as? Int,
+         sv != 1
+      {
+        unreadable.append(
+          UnreadableServer(
+            id: id,
+            reason: sv > 1
+              ? "Unsupported schemaVersion \(sv) (this version supports schemaVersion 1)."
+              : "Invalid schemaVersion \(sv) in instance.json."
+          )
+        )
+        continue
+      }
+      do {
+        let decoded = try decoder.decode(ServerInstance.self, from: data)
+        loadedServers.append(decoded)
+        states[decoded.id] = FolderScanner.prefixState(server: decoded, status: parsedStatus)
+      } catch {
+        unreadable.append(
+          UnreadableServer(id: id, reason: "Unreadable instance.json: \(error.localizedDescription)")
+        )
       }
     }
 
     status = parsedStatus
     servers = loadedServers
+    unreadableServers = unreadable
     prefixStates = states
     if !parsedStatus.activeServerId.isEmpty, loadedServers.contains(where: { $0.id == parsedStatus.activeServerId }) {
       activeServerId = parsedStatus.activeServerId
@@ -848,12 +872,32 @@ final class ServerStore {
     startOperation(.linkFolder, arguments: args) { [weak self] in
       guard let self, let id = self.lastCreatedId else { return }
       self.selectServer(id)
-      if let directClient, !directClient.isEmpty, directClientEnabled {
+      // Honor explicit "None" choices (swg.sh link-folder auto-detects omitted flags) and directClient.enabled.
+      let created = self.servers.first(where: { $0.id == id })
+      let wantLauncher = launcher?.isEmpty == false ? launcher : nil
+      let wantDirect = directClient?.isEmpty == false ? directClient : nil
+      let wantDirectEnabled = wantDirect != nil && directClientEnabled
+      let needsUpdate = (created?.launcher.executable != wantLauncher)
+        || (created?.directClient?.executable != wantDirect)
+        || ((created?.directClient?.enabled ?? false) != wantDirectEnabled)
+      if needsUpdate {
+        var updateArgs = ["server-update", id]
+        if let wantLauncher {
+          updateArgs += ["--launcher", wantLauncher]
+        } else {
+          updateArgs += ["--clear-launcher"]
+        }
+        if let wantDirect {
+          updateArgs += ["--direct-client", wantDirect, "--direct-client-enabled", wantDirectEnabled ? "true" : "false"]
+        } else {
+          updateArgs += ["--clear-direct-client"]
+        }
         Task {
-          _ = await Self.capture(
-            script: scriptURL,
-            arguments: ["server-update", id, "--direct-client-enabled", "true"]
-          )
+          let out = await Self.capture(script: scriptURL, arguments: updateArgs)
+          if !out.contains("@done ") {
+            let err = Self.extractError(from: out) ?? "Linked folder, but could not save executable selection."
+            self.phase = .failed(.linkFolder, err)
+          }
           await self.loadState(scriptURL: scriptURL)
         }
       }
@@ -861,9 +905,10 @@ final class ServerStore {
   }
 
   func launch(serverId: String, direct: Bool = false) {
+    guard !isBusy, !isPlaying(serverId: serverId) else { return }
     var args = ["launch", serverId]
     if direct { args.append("--direct") }
-    startOperation(.launch, arguments: args)
+    startOperation(.launch, arguments: args, serverId: serverId)
   }
 
   func resetPrefix(serverId: String, preserveDriveC: Bool) {
@@ -984,9 +1029,12 @@ final class ServerStore {
   private func startOperation(
     _ kind: OperationKind,
     arguments: [String],
+    serverId: String? = nil,
     onSuccess: (() -> Void)? = nil
   ) {
     guard !isBusy else { return }
+    let runId = UUID()
+    activeOperationId = runId
     phase = .working(kind)
     stepIndex = nil
     step = kind.title + "…"
@@ -997,6 +1045,7 @@ final class ServerStore {
     lastCreatedId = nil
     lastError = nil
     doneMessage = nil
+    if let serverId { launchErrors.removeValue(forKey: serverId) }
 
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -1008,22 +1057,36 @@ final class ServerStore {
     proc.standardOutput = pipe
     proc.standardError = pipe
 
+    let pipeDrained = DispatchGroup()
+    pipeDrained.enter()
+
     let reader = LineReader { [weak self] line in
-      Task { @MainActor in self?.handle(line, kind: kind) }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { self?.handle(line, kind: kind, runId: runId, serverId: serverId) }
+      }
     }
     pipe.fileHandleForReading.readabilityHandler = { handle in
       let data = handle.availableData
       if data.isEmpty {
         handle.readabilityHandler = nil
         reader.finish()
+        pipeDrained.leave()
       } else {
         reader.feed(data)
       }
     }
     proc.terminationHandler = { [weak self] p in
       let exitCode = p.terminationStatus
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-        MainActor.assumeIsolated { self?.finishOperation(kind, exitCode: exitCode, onSuccess: onSuccess) }
+      pipeDrained.notify(queue: .main) {
+        MainActor.assumeIsolated {
+          self?.finishOperation(
+            runId: runId,
+            kind: kind,
+            serverId: serverId,
+            exitCode: exitCode,
+            onSuccess: onSuccess
+          )
+        }
       }
     }
 
@@ -1031,11 +1094,25 @@ final class ServerStore {
       try proc.run()
       process = proc
     } catch {
+      pipe.fileHandleForReading.readabilityHandler = nil
+      pipeDrained.leave()
+      activeOperationId = nil
       phase = .failed(kind, "Could not start backend: \(error.localizedDescription)")
     }
   }
 
-  private func handle(_ line: String, kind: OperationKind) {
+  private func handle(_ line: String, kind: OperationKind, runId: UUID, serverId: String?) {
+    guard activeOperationId == runId else {
+      // Detached running game session: keep appending output to the log and remember any @error.
+      if line.hasPrefix("@error "), let sid = serverId {
+        let err = String(line.dropFirst(7))
+        launchErrors[sid] = err
+        log.append("✕ " + err)
+      } else if !line.isEmpty {
+        log.append(line)
+      }
+      return
+    }
     if line.hasPrefix("@step ") {
       step = String(line.dropFirst(6))
       progress = nil
@@ -1045,6 +1122,19 @@ final class ServerStore {
       if let n = Int(line.dropFirst(7).trimmingCharacters(in: .whitespaces)), n >= 1, n <= maxSteps {
         stepIndex = n - 1
         progress = nil
+        // Once swg.sh launch reaches phase 4 (Launching ...), Wine holds the process for the
+        // session duration: detach it so Settings, Updates, Quit, and other servers stay usable.
+        if kind == .launch, n == 4, let sid = serverId, let proc = process {
+          runningLaunches[sid] = proc
+          runningServerIds.insert(sid)
+          process = nil
+          activeOperationId = nil
+          phase = .idle
+          step = ""
+          stepIndex = nil
+          progress = nil
+          onIdle?()
+        }
       }
     } else if line.hasPrefix("@progress ") {
       let parts = line.split(separator: " ")
@@ -1077,7 +1167,28 @@ final class ServerStore {
     }
   }
 
-  private func finishOperation(_ kind: OperationKind, exitCode: Int32, onSuccess: (() -> Void)?) {
+  private func finishOperation(
+    runId: UUID,
+    kind: OperationKind,
+    serverId: String?,
+    exitCode: Int32,
+    onSuccess: (() -> Void)?
+  ) {
+    if activeOperationId != runId {
+      // Detached game launch session ended.
+      if let sid = serverId {
+        runningLaunches.removeValue(forKey: sid)
+        runningServerIds.remove(sid)
+        let err = launchErrors.removeValue(forKey: sid)
+        if exitCode != 0, let err, !isBusy {
+          phase = .failed(.launch, err)
+        }
+        let scriptURL = script
+        Task { await loadState(scriptURL: scriptURL) }
+      }
+      return
+    }
+    activeOperationId = nil
     process = nil
     progress = nil
     let succeeded = exitCode == 0

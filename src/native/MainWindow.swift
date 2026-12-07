@@ -64,8 +64,9 @@ struct MainView: View {
     }
     .background { OrbitalBackground() }
     .frame(minWidth: 560, minHeight: 580)
-    .animation(.smooth, value: store.servers.isEmpty)
+    .animation(.smooth, value: store.servers.isEmpty && store.unreadableServers.isEmpty)
     .animation(.smooth, value: store.phase)
+    .animation(.smooth, value: store.runningServerIds)
     .sheet(item: $addSheetRequest) { req in
       AddServerSheet(
         store: store,
@@ -168,8 +169,12 @@ struct MainView: View {
 
   // MARK: Wide vs narrow body
 
+  private var isFirstRun: Bool {
+    store.servers.isEmpty && store.unreadableServers.isEmpty && store.loaded
+  }
+
   @ViewBuilder private var mainBodyWide: some View {
-    if store.servers.isEmpty && store.loaded {
+    if isFirstRun {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 16) {
           ThisMacPanel(status: store.status)
@@ -214,6 +219,15 @@ struct MainView: View {
             onShowLog: { showLogSheet = true }
           )
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if !store.unreadableServers.isEmpty {
+          UnreadableServersPanel(
+            servers: store.unreadableServers,
+            serversPath: (store.status.appSupport as NSString).appendingPathComponent("servers"),
+            onAddServer: {
+              addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
+            }
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
           LoadingPanel()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -223,7 +237,7 @@ struct MainView: View {
   }
 
   @ViewBuilder private var mainBodyNarrow: some View {
-    if store.servers.isEmpty && store.loaded {
+    if isFirstRun {
       VStack(alignment: .leading, spacing: 18) {
         FirstRunCard(
           store: store,
@@ -256,6 +270,14 @@ struct MainView: View {
             onResetPrefix: { requestResetPrefix(for: selected) },
             onShowLog: { showLogSheet = true }
           )
+        } else if !store.unreadableServers.isEmpty {
+          UnreadableServersPanel(
+            servers: store.unreadableServers,
+            serversPath: (store.status.appSupport as NSString).appendingPathComponent("servers"),
+            onAddServer: {
+              addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
+            }
+          )
         }
         ThisMacPanel(status: store.status)
       }
@@ -284,7 +306,7 @@ struct MainView: View {
 
   private func chooseFolderForLink() {
     let panel = NSOpenPanel()
-    panel.title = "Link Existing SWG Folder"
+    panel.title = "Link Existing Folder"
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -433,7 +455,7 @@ private struct ServersPanel: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      SectionLabel("SERVERS") {
+      SectionLabel(title: "SERVERS") {
         Button(action: onAddServer) {
           HStack(spacing: 5) {
             Image(systemName: "plus")
@@ -462,11 +484,18 @@ private struct ServersPanel: View {
           ServerRow(
             server: server,
             selected: server.id == store.activeServer?.id,
+            running: store.isPlaying(serverId: server.id),
             mismatch: store.prefixMismatch(for: server),
             launchable: server.isLaunchable
           ) {
             store.selectServer(server.id)
           }
+        }
+        ForEach(Array(store.unreadableServers.enumerated()), id: \.element.id) { index, broken in
+          if index > 0 || !store.servers.isEmpty {
+            Divider().overlay(Brand.border)
+          }
+          UnreadableServerRow(server: broken)
         }
       }
 
@@ -485,6 +514,7 @@ private struct ServersPanel: View {
 private struct ServerRow: View {
   let server: ServerInstance
   let selected: Bool
+  let running: Bool
   let mismatch: Bool
   let launchable: Bool
   let onSelect: () -> Void
@@ -507,6 +537,13 @@ private struct ServerRow: View {
 
         Spacer(minLength: 8)
 
+        if running {
+          Text("RUNNING")
+            .font(.mono(9, .bold))
+            .tracking(0.8)
+            .foregroundStyle(Brand.good)
+        }
+
         DriverBadge(driver: server.driver, selected: selected)
       }
       .padding(.trailing, 14)
@@ -521,12 +558,42 @@ private struct ServerRow: View {
   }
 }
 
+private struct UnreadableServerRow: View {
+  let server: ServerStore.UnreadableServer
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 11) {
+      Rectangle()
+        .fill(Brand.bad)
+        .frame(width: 3, height: 28)
+
+      StatusPip(color: Brand.bad)
+        .padding(.top, 5)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(server.id)
+          .font(.mono(12.5, .semibold))
+          .foregroundStyle(Brand.fg)
+          .lineLimit(1)
+        Text(server.reason)
+          .font(.system(size: 11))
+          .foregroundStyle(Brand.fg2)
+          .lineLimit(2)
+      }
+      Spacer(minLength: 8)
+    }
+    .padding(.trailing, 14)
+    .padding(.vertical, 10)
+    .help(server.reason)
+  }
+}
+
 private struct ThisMacPanel: View {
   let status: SystemStatus
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      SectionLabel("THIS MAC") {
+      SectionLabel(title: "THIS MAC") {
         HUDNote(
           text: status.allGood ? "ALL GOOD" : "CHECK SETUP",
           color: status.allGood ? Brand.fg3 : Brand.warning
@@ -645,9 +712,10 @@ private struct SelectedServerPanel: View {
   let onShowLog: () -> Void
 
   private var mismatch: Bool { store.prefixMismatch(for: server) }
+  private var isPlaying: Bool { store.isPlaying(serverId: server.id) }
 
   private var canPlay: Bool {
-    !store.isBusy && server.isLaunchable && store.status.appleSilicon
+    !store.isBusy && !isPlaying && server.isLaunchable && store.status.appleSilicon
       && store.status.rosettaInstalled && !mismatch
       && (server.driver == .d9mt || store.status.mullionSupported)
   }
@@ -665,9 +733,39 @@ private struct SelectedServerPanel: View {
         statusChip
       }
 
-      // Primary action or live operation progress
+      // Primary action, active game session bar, or live operation progress
       if case .working(let kind) = store.phase {
         OperationProgressCard(store: store, kind: kind, onShowLog: onShowLog)
+      } else if isPlaying {
+        HStack(spacing: 10) {
+          StatusPip(color: Brand.good, size: 7)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("\(server.displayName) is running")
+              .font(.system(size: 13.5, weight: .semibold))
+              .foregroundStyle(Brand.fg)
+            Text("Settings, updates, and other servers stay available while you play.")
+              .font(.system(size: 11.5))
+              .foregroundStyle(Brand.fg3)
+          }
+          Spacer(minLength: 8)
+          if !store.log.isEmpty {
+            Button("Show Log", action: onShowLog)
+              .buttonStyle(.plain)
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(Brand.accent)
+              .pointerStyle(.link)
+          }
+          Button("End Processes") {
+            store.endLeftoverProcesses(serverId: server.id)
+          }
+          .buttonStyle(BrandSecondaryButtonStyle(minHeight: 32))
+          .fixedSize(horizontal: true, vertical: false)
+          .pointerStyle(.link)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Brand.surface, in: .rect(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.borderStrong, lineWidth: 1))
       } else {
         VStack(alignment: .leading, spacing: 10) {
           Button {
@@ -716,13 +814,18 @@ private struct SelectedServerPanel: View {
 
       // Secondary actions row
       HStack(spacing: 0) {
-        secondaryAction(symbol: "slider.horizontal.3", title: "Settings", action: onOpenSettings)
+        secondaryAction(symbol: "slider.horizontal.3", title: "Settings", disabled: store.isBusy, action: onOpenSettings)
         Spacer(minLength: 8)
-        secondaryAction(symbol: "folder", title: "Open Folder", action: onOpenFolder)
+        secondaryAction(symbol: "folder", title: "Open Folder", disabled: store.isBusy, action: onOpenFolder)
         Spacer(minLength: 8)
-        secondaryAction(symbol: "shippingbox", title: "Run Installer…", action: onRunInstaller)
+        secondaryAction(
+          symbol: "shippingbox",
+          title: "Run Installer…",
+          disabled: store.isBusy || isPlaying,
+          action: onRunInstaller
+        )
         Spacer(minLength: 8)
-        secondaryAction(symbol: "trash", title: "Remove…", action: onRemove)
+        secondaryAction(symbol: "trash", title: "Remove…", disabled: store.isBusy || isPlaying, action: onRemove)
       }
       .padding(.horizontal, 4)
 
@@ -749,6 +852,7 @@ private struct SelectedServerPanel: View {
   private var statusChip: some View {
     let (label, pip): (String, Color) = {
       if store.isBusy { return ("Working", Brand.accent) }
+      if isPlaying { return ("Running", Brand.good) }
       if mismatch { return ("Prefix Mismatch", Brand.warning) }
       if !server.isLaunchable { return ("Setup Needed", Brand.warning) }
       return ("Ready", Brand.good)
@@ -834,7 +938,12 @@ private struct SelectedServerPanel: View {
     }
   }
 
-  private func secondaryAction(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+  private func secondaryAction(
+    symbol: String,
+    title: String,
+    disabled: Bool,
+    action: @escaping () -> Void
+  ) -> some View {
     Button(action: action) {
       HStack(spacing: 6) {
         Image(systemName: symbol)
@@ -842,17 +951,17 @@ private struct SelectedServerPanel: View {
         Text(title)
           .font(.system(size: 12.5, weight: .medium))
       }
-      .foregroundStyle(store.isBusy ? Brand.fg3 : Brand.fg2)
+      .foregroundStyle(disabled ? Brand.fg3 : Brand.fg2)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(store.isBusy)
-    .pointerStyle(.link)
+    .disabled(disabled)
+    .pointerStyle(disabled ? .default : .link)
   }
 
   private var serverSpecsCard: some View {
     let targetDriver: GraphicsDriver = server.driver == .mullion ? .d9mt : .mullion
-    let canSwitchDriver = !store.isBusy && !store.savingSetting
+    let canSwitchDriver = !store.isBusy && !isPlaying && !store.savingSetting
       && (targetDriver == .d9mt || store.status.mullionSupported)
 
     return VStack(spacing: 0) {
@@ -901,9 +1010,9 @@ private struct SelectedServerPanel: View {
           Button("Change…", action: onChangeExecutable)
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(store.isBusy ? Brand.fg3 : Brand.accent)
-            .disabled(store.isBusy)
-            .pointerStyle(.link)
+            .foregroundStyle(store.isBusy || isPlaying ? Brand.fg3 : Brand.accent)
+            .disabled(store.isBusy || isPlaying)
+            .pointerStyle(store.isBusy || isPlaying ? .default : .link)
         }
       }
       .padding(.horizontal, 14)
@@ -1017,7 +1126,7 @@ private struct FirstRunCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      SectionLabel("ADD YOUR FIRST SERVER") {
+      SectionLabel(title: "ADD YOUR FIRST SERVER") {
         HUDNote(text: "NO SERVERS YET")
       }
 
@@ -1111,6 +1220,67 @@ private struct FirstRunCard: View {
       }
       return true
     }
+  }
+}
+
+private struct UnreadableServersPanel: View {
+  let servers: [ServerStore.UnreadableServer]
+  let serversPath: String
+  let onAddServer: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack(spacing: 10) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .font(.system(size: 18))
+          .foregroundStyle(Brand.bad)
+        Text("Unreadable Server Configuration")
+          .font(.system(size: 18, weight: .bold))
+          .foregroundStyle(Brand.fg)
+      }
+
+      Text(
+        "One or more server instance.json files could not be loaded. "
+          + "Update SWG on Mac if a file uses a newer schemaVersion, or inspect the file in Finder."
+      )
+      .font(.system(size: 13))
+      .foregroundStyle(Brand.fg2)
+      .fixedSize(horizontal: false, vertical: true)
+
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(servers) { item in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(item.id)
+              .font(.mono(12, .semibold))
+              .foregroundStyle(Brand.fg)
+            Text(item.reason)
+              .font(.system(size: 12))
+              .foregroundStyle(Brand.fg2)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12)
+          .background(Brand.surface, in: .rect(cornerRadius: 6))
+          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.bad.opacity(0.5), lineWidth: 1))
+        }
+      }
+
+      Spacer(minLength: 0)
+
+      HStack(spacing: 10) {
+        Button("Open Servers Folder") {
+          NSWorkspace.shared.open(URL(fileURLWithPath: serversPath))
+        }
+        .buttonStyle(BrandSecondaryButtonStyle(minHeight: 38))
+        .pointerStyle(.link)
+
+        Button("ADD SERVER…", action: onAddServer)
+          .buttonStyle(BrandPrimaryButtonStyle(minHeight: 38, fontSize: 12.5, letterSpacing: 1.5))
+          .pointerStyle(.link)
+      }
+    }
+    .padding(22)
+    .brandPanel(cornerRadius: 8)
   }
 }
 

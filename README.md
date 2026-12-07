@@ -11,9 +11,9 @@ Macs.
 
 **Active v0.1 development (2026-12-07).** The shell backend (`src/swg.sh`, `src/collect-logs.sh`,
 `src/wine-wrapper.sh`), native SwiftUI macOS app (`src/native/`), Galactic Orbit Liquid Glass icon
-(`src/AppIcon.icon/`), and macOS app bundle builder (`build.sh`) are implemented and verified in CI.
-Bundled driver pipelines (`d9mt`, `Mullion`, patched `winemac`) and live Mac verification on test
-servers are in progress.
+(`src/AppIcon.icon/`), and macOS app bundle builder (`build.sh`) are implemented with CI checks
+configured. Bundled driver pipelines (`d9mt`, `Mullion`, patched `winemac`) and live Mac
+verification on test servers are in progress.
 
 ## Design overview
 

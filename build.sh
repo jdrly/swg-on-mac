@@ -191,7 +191,20 @@ fi
 MULLION_COMMIT="$(sed -n 's/^MULLION_COMMIT=//p' src/swg.sh | tr -d '"' || true)"
 MULLION_URL="$(sed -n 's/^MULLION_URL=//p' src/swg.sh | tr -d '"' || true)"
 MULLION_SHA256="$(sed -n 's/^MULLION_SHA256=//p' src/swg.sh | tr -d '"' || true)"
-MULLION_FILES="$(sed -n '/^MULLION_FILES="/,/"$/p' src/swg.sh | tr -d '"' | sed 's/^MULLION_FILES=//' || true)"
+MULLION_FILES="$(awk '
+  /^MULLION_FILES="/ {
+    in_var = 1
+    sub(/^MULLION_FILES="/, "")
+  }
+  in_var {
+    if ($0 ~ /"$/) {
+      sub(/"$/, "")
+      if (length($0) > 0) print
+      exit
+    }
+    if (length($0) > 0) print
+  }
+' src/swg.sh || true)"
 HAS_MULLION=0
 MULLION=""
 MULLION_LOCAL=""
