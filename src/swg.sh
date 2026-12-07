@@ -291,19 +291,8 @@ else
   die "No JSON tool available (need plutil on macOS, or jq/python3 on Linux)."
 fi
 
-json_validate() {
-  local f=$1
-  [ -f "$f" ] && [ -r "$f" ] || return 1
-  case "$JSON_TOOL" in
-    plutil)
-      # plutil -lint validates syntax; converting to xml1 additionally rejects JSON null
-      plutil -lint -s "$f" >/dev/null 2>&1 && plutil -convert xml1 -o /dev/null "$f" >/dev/null 2>&1
-      ;;
-    jq)
-      jq -e 'type == "object" and isempty(.. | select(. == null))' "$f" >/dev/null 2>&1
-      ;;
-    python3)
-      python3 - "$f" <<'PY' >/dev/null 2>&1
+_json_validate_python3() {
+  python3 - "$1" <<'PY'
 import json, sys
 def no_null(v):
     if v is None:
@@ -317,6 +306,44 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
     data = json.load(fh)
 sys.exit(0 if isinstance(data, dict) and no_null(data) else 1)
 PY
+}
+
+JSON_VALIDATE_ERR=""
+json_validate() {
+  local f=$1 err="" rc=0
+  JSON_VALIDATE_ERR=""
+  [ -f "$f" ] && [ -r "$f" ] || { JSON_VALIDATE_ERR="file missing or unreadable"; return 1; }
+  case "$JSON_TOOL" in
+    plutil)
+      # plutil -convert json validates JSON syntax (matching swtor-on-mac); converting to xml1 rejects JSON null
+      err="$(plutil -convert json -o /dev/null "$f" 2>&1)" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        JSON_VALIDATE_ERR="plutil -convert json (exit $rc): ${err:-failed}"
+        return 1
+      fi
+      rc=0
+      err="$(plutil -convert xml1 -o - "$f" 2>&1)" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        JSON_VALIDATE_ERR="plutil -convert xml1 (exit $rc): ${err:-failed}"
+        return 1
+      fi
+      return 0
+      ;;
+    jq)
+      err="$(jq -e 'type == "object" and isempty(.. | select(. == null))' "$f" 2>&1)" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        JSON_VALIDATE_ERR="jq (exit $rc): ${err:-invalid JSON or contains null}"
+        return 1
+      fi
+      return 0
+      ;;
+    python3)
+      err="$(_json_validate_python3 "$f" 2>&1)" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        JSON_VALIDATE_ERR="python3 (exit $rc): ${err:-invalid JSON or contains null}"
+        return 1
+      fi
+      return 0
       ;;
   esac
 }
@@ -488,10 +515,11 @@ json_quote() {
 }
 
 json_array_format() {
-  local out="[" first=1 item
+  local out="[" first=1 item q
   for item in ${1+"$@"}; do
     if [ "$first" -eq 0 ]; then out="$out, "; fi
-    out="$out$(json_quote "$item")"
+    q="$(json_quote "$item")"
+    out="${out}${q}"
     first=0
   done
   printf '%s]' "$out"
@@ -697,22 +725,27 @@ load_app_json() {
 }
 
 write_app_json() {
-  local tmp="$APP_JSON.new.$$"
+  local tmp="$APP_JSON.new.$$" err_line="" snippet=""
   if [ -n "$DRY" ]; then
     echo "[dry-run] write $APP_JSON"
     return 0
   fi
   mkdir -p "$SWG_APP_SUPPORT"
   {
-    echo "{"
-    echo "  \"schemaVersion\": $SCHEMA_VERSION,"
+    printf '{\n'
+    printf '  "schemaVersion": %s,\n' "$SCHEMA_VERSION"
     if [ -n "$APP_ACTIVE_SERVER" ]; then
-      echo "  \"activeServerId\": $(json_quote "$APP_ACTIVE_SERVER"),"
+      printf '  "activeServerId": %s,\n' "$(json_quote "$APP_ACTIVE_SERVER")"
     fi
-    echo "  \"checkForUpdates\": $APP_CHECK_UPDATES"
-    echo "}"
+    printf '  "checkForUpdates": %s\n' "$APP_CHECK_UPDATES"
+    printf '}\n'
   } >"$tmp"
-  json_validate "$tmp" || { rm -f "$tmp"; die "Internal error: generated invalid $APP_JSON."; }
+  if ! json_validate "$tmp"; then
+    err_line="$(printf '%s' "${JSON_VALIDATE_ERR:-unknown}" | tr '\n' ' ')"
+    snippet="$(tr '\n' ' ' <"$tmp" 2>/dev/null | cut -c1-240 || true)"
+    rm -f "$tmp"
+    die "Internal error: generated invalid $APP_JSON ($err_line; head: $snippet)."
+  fi
   chmod 644 "$tmp" && mv -f "$tmp" "$APP_JSON"
 }
 
@@ -913,7 +946,7 @@ load_instance() {
 }
 
 write_instance() {
-  local f tmp largs dargs
+  local f tmp largs_json dargs_json err_line="" snippet=""
   f="$(server_json "$INST_ID")"
   tmp="$f.new.$$"
   if [ -n "$DRY" ]; then
@@ -922,98 +955,103 @@ write_instance() {
   fi
 
   if [ "${#INST_LAUNCHER_ARGS[@]}" -gt 0 ]; then
-    largs="$(json_array_format "${INST_LAUNCHER_ARGS[@]}")"
+    largs_json="$(json_array_format "${INST_LAUNCHER_ARGS[@]}")"
   else
-    largs="[]"
+    largs_json="[]"
   fi
   if [ "${#INST_DIRECT_ARGS[@]}" -gt 0 ]; then
-    dargs="$(json_array_format "${INST_DIRECT_ARGS[@]}")"
+    dargs_json="$(json_array_format "${INST_DIRECT_ARGS[@]}")"
   else
-    dargs="[]"
+    dargs_json="[]"
   fi
 
   mkdir -p "$(server_dir "$INST_ID")"
   {
-    echo "{"
-    echo "  \"schemaVersion\": $SCHEMA_VERSION,"
-    echo "  \"id\": $(json_quote "$INST_ID"),"
-    echo "  \"displayName\": $(json_quote "$INST_NAME"),"
-    echo "  \"source\": $(json_quote "$INST_SOURCE"),"
+    printf '{\n'
+    printf '  "schemaVersion": %s,\n' "$SCHEMA_VERSION"
+    printf '  "id": %s,\n' "$(json_quote "$INST_ID")"
+    printf '  "displayName": %s,\n' "$(json_quote "$INST_NAME")"
+    printf '  "source": %s,\n' "$(json_quote "$INST_SOURCE")"
     if [ "$INST_SOURCE" = "linked" ]; then
-      echo "  \"gamePath\": $(json_quote "$INST_GAME_PATH"),"
+      printf '  "gamePath": %s,\n' "$(json_quote "$INST_GAME_PATH")"
     fi
-    echo "  \"launcher\": {"
+    printf '  "launcher": {\n'
     if [ -n "$INST_LAUNCHER_EXE" ]; then
-      echo "    \"executable\": $(json_quote "$INST_LAUNCHER_EXE"),"
+      printf '    "executable": %s,\n' "$(json_quote "$INST_LAUNCHER_EXE")"
     fi
     if [ -n "$INST_LAUNCHER_CWD" ]; then
-      echo "    \"workingDirectory\": $(json_quote "$INST_LAUNCHER_CWD"),"
+      printf '    "workingDirectory": %s,\n' "$(json_quote "$INST_LAUNCHER_CWD")"
     fi
-    echo "    \"arguments\": $largs"
-    echo "  },"
+    printf '    "arguments": %s\n' "$largs_json"
+    printf '  },\n'
     if [ "$INST_HAS_DIRECT" = "true" ] && [ -n "$INST_DIRECT_EXE" ]; then
-      echo "  \"directClient\": {"
-      echo "    \"executable\": $(json_quote "$INST_DIRECT_EXE"),"
-      echo "    \"arguments\": $dargs,"
-      echo "    \"enabled\": $INST_DIRECT_ENABLED"
-      echo "  },"
+      printf '  "directClient": {\n'
+      printf '    "executable": %s,\n' "$(json_quote "$INST_DIRECT_EXE")"
+      printf '    "arguments": %s,\n' "$dargs_json"
+      printf '    "enabled": %s\n' "$INST_DIRECT_ENABLED"
+      printf '  },\n'
     fi
-    echo "  \"driver\": $(json_quote "$INST_DRIVER"),"
-    echo "  \"settings\": {"
-    echo "    \"graphics\": {"
-    echo "      \"retinaMode\": $INST_RETINA,"
-    echo "      \"vsync\": $INST_VSYNC,"
-    echo "      \"frameRateLimit\": $INST_FPS_LIMIT,"
-    echo "      \"d9mt\": {"
-    echo "        \"videoMemoryProfile\": $(json_quote "$INST_D9MT_VRAM")"
-    echo "      },"
-    echo "      \"mullion\": {"
-    echo "        \"forceSdrOutput\": $INST_MULLION_FORCE_SDR"
-    echo "      }"
-    echo "    },"
-    echo "    \"game\": {"
-    echo "      \"gameMode\": $INST_GAME_MODE,"
-    echo "      \"nativeFullscreen\": $INST_NATIVE_FS,"
-    echo "      \"metalHud\": $INST_METAL_HUD,"
-    echo "      \"metalHudPosition\": $(json_quote "$INST_METAL_HUD_POS")"
-    echo "    },"
-    echo "    \"keyboard\": {"
-    echo "      \"physicalKeyboard\": $INST_PHYS_KEYS"
-    echo "    },"
-    echo "    \"mouse\": {"
-    echo "      \"rawMouseLook\": $INST_RAW_MOUSE,"
-    echo "      \"mouseLookSpeed\": $INST_MOUSE_SPEED"
-    echo "    },"
-    echo "    \"troubleshooting\": {"
-    echo "      \"debugLogging\": $INST_DEBUG_LOG"
-    echo "    }"
-    echo "  },"
-    echo "  \"prefix\": {"
-    echo "    \"mode\": $(json_quote "$INST_PREFIX_MODE"),"
+    printf '  "driver": %s,\n' "$(json_quote "$INST_DRIVER")"
+    printf '  "settings": {\n'
+    printf '    "graphics": {\n'
+    printf '      "retinaMode": %s,\n' "$INST_RETINA"
+    printf '      "vsync": %s,\n' "$INST_VSYNC"
+    printf '      "frameRateLimit": %s,\n' "$INST_FPS_LIMIT"
+    printf '      "d9mt": {\n'
+    printf '        "videoMemoryProfile": %s\n' "$(json_quote "$INST_D9MT_VRAM")"
+    printf '      },\n'
+    printf '      "mullion": {\n'
+    printf '        "forceSdrOutput": %s\n' "$INST_MULLION_FORCE_SDR"
+    printf '      }\n'
+    printf '    },\n'
+    printf '    "game": {\n'
+    printf '      "gameMode": %s,\n' "$INST_GAME_MODE"
+    printf '      "nativeFullscreen": %s,\n' "$INST_NATIVE_FS"
+    printf '      "metalHud": %s,\n' "$INST_METAL_HUD"
+    printf '      "metalHudPosition": %s\n' "$(json_quote "$INST_METAL_HUD_POS")"
+    printf '    },\n'
+    printf '    "keyboard": {\n'
+    printf '      "physicalKeyboard": %s\n' "$INST_PHYS_KEYS"
+    printf '    },\n'
+    printf '    "mouse": {\n'
+    printf '      "rawMouseLook": %s,\n' "$INST_RAW_MOUSE"
+    printf '      "mouseLookSpeed": %s\n' "$INST_MOUSE_SPEED"
+    printf '    },\n'
+    printf '    "troubleshooting": {\n'
+    printf '      "debugLogging": %s\n' "$INST_DEBUG_LOG"
+    printf '    }\n'
+    printf '  },\n'
+    printf '  "prefix": {\n'
+    printf '    "mode": %s,\n' "$(json_quote "$INST_PREFIX_MODE")"
     if [ -n "$INST_PREFIX_ENGINE_ID" ]; then
-      echo "    \"engineId\": $(json_quote "$INST_PREFIX_ENGINE_ID"),"
+      printf '    "engineId": %s,\n' "$(json_quote "$INST_PREFIX_ENGINE_ID")"
     fi
     if [ -n "$INST_PREFIX_ENGINE_ARCH" ]; then
-      echo "    \"engineArch\": $(json_quote "$INST_PREFIX_ENGINE_ARCH"),"
+      printf '    "engineArch": %s,\n' "$(json_quote "$INST_PREFIX_ENGINE_ARCH")"
     fi
     if [ -n "$INST_PREFIX_DRIVER_APPLIED" ]; then
-      echo "    \"driverApplied\": $(json_quote "$INST_PREFIX_DRIVER_APPLIED"),"
+      printf '    "driverApplied": %s,\n' "$(json_quote "$INST_PREFIX_DRIVER_APPLIED")"
     fi
     if [ -n "$INST_PREFIX_UPDATED_AT" ]; then
-      echo "    \"updatedAt\": $(json_quote "$INST_PREFIX_UPDATED_AT"),"
+      printf '    "updatedAt": %s,\n' "$(json_quote "$INST_PREFIX_UPDATED_AT")"
     fi
-    echo "    \"d3dxInstalled\": $INST_PREFIX_D3DX"
-    echo "  },"
+    printf '    "d3dxInstalled": %s\n' "$INST_PREFIX_D3DX"
+    printf '  },\n'
     if [ -n "$INST_LAST_PLAYED_AT" ]; then
-      echo "  \"createdAt\": $(json_quote "$INST_CREATED_AT"),"
-      echo "  \"lastPlayedAt\": $(json_quote "$INST_LAST_PLAYED_AT")"
+      printf '  "createdAt": %s,\n' "$(json_quote "$INST_CREATED_AT")"
+      printf '  "lastPlayedAt": %s\n' "$(json_quote "$INST_LAST_PLAYED_AT")"
     else
-      echo "  \"createdAt\": $(json_quote "$INST_CREATED_AT")"
+      printf '  "createdAt": %s\n' "$(json_quote "$INST_CREATED_AT")"
     fi
-    echo "}"
+    printf '}\n'
   } >"$tmp"
 
-  json_validate "$tmp" || { rm -f "$tmp"; die "Internal error: generated invalid $f."; }
+  if ! json_validate "$tmp"; then
+    err_line="$(printf '%s' "${JSON_VALIDATE_ERR:-unknown}" | tr '\n' ' ')"
+    snippet="$(tr '\n' ' ' <"$tmp" 2>/dev/null | cut -c1-240 || true)"
+    rm -f "$tmp"
+    die "Internal error: generated invalid $f ($err_line; head: $snippet)."
+  fi
   chmod 644 "$tmp" && mv -f "$tmp" "$f"
 }
 

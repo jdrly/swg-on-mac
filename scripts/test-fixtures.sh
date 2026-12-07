@@ -16,7 +16,7 @@
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
 #   KEEP=1                      keep the test root after a passing run
-set -euo pipefail
+set -Eeuo pipefail
 trap 'rc=$?; echo "  FAIL test-fixtures aborted at line $LINENO (exit $rc)" >&2' ERR
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
