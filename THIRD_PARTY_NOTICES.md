@@ -5,7 +5,8 @@ SWG on Mac's own code (the native SwiftUI app in `src/native`, `src/swg.sh`, `sr
 scripts) is under the [zlib license](LICENSE), copyright (c) 2026 Jan Drlý. The patches to Wine in
 [`patches/`](patches) (`winemac-physical-keys.patch`, `winemac-swgl-relative-mouse.patch`,
 `winemac-swgl-input-thread.patch`, `winemac-swtor-mouse.patch`, `winemac-native-fullscreen.patch`,
-`ntdll-msync-alert-fd.patch`, and `ntdll-foreign-thread-faults.patch`, authored by Jan Drlý) modify
+`ntdll-msync-alert-fd.patch`, and `ntdll-foreign-thread-faults.patch` (authored by Jan Drlý, with
+`ntdll-foreign-thread-faults.patch` ported from OmniTroid/wine#8)) modify
 Wine and stay under Wine's LGPL-2.1-or-later.
 
 SWG on Mac is server-agnostic and never bundles, downloads, modifies or redistributes any SWG
@@ -29,8 +30,8 @@ existing game folder directly from their chosen community server.
 The prebuilt binaries for d9mt (`scripts/build-d9mt.sh`), Wine's Mac driver
 (`scripts/build-winemac.sh`), and Wine's ntdll (`scripts/build-ntdll.sh`) are built reproducibly on
 macOS into `prebuilt/d9mt/`, `prebuilt/winemac/`, and `prebuilt/ntdll/` with their license texts;
-Sparkle and Mullion are fetched at app build time by `build.sh` at pinned versions and SHA-256
-checksums.
+Sparkle and Mullion are fetched at app build time by the bundle builder (`build.sh`, #6) at pinned
+versions and SHA-256 checksums.
 
 ## Downloaded at runtime (not bundled in the app)
 

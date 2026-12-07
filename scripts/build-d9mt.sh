@@ -83,6 +83,22 @@ ARCH=x86 scripts/build-driver.sh >build-driver-x86.log 2>&1 || { tail -20 build-
 echo "[d9mt] driver (x86_64)"
 ARCH=x64 scripts/build-driver.sh >build-driver-x64.log 2>&1 || { tail -20 build-driver-x64.log; exit 1; }
 
+so_min="$(vtool -show-build build/bridge/winemetal.so | awk '/minos/ { print $2 }')"
+newer_than_min "$so_min" && { echo "winemetal.so is built for macOS $so_min, newer than $MACOS_MIN" >&2; exit 1; }
+
+# Every embedded metallib for a newer macOS needs a Compat one for MACOS_MIN next to it,
+# or macOS 26 shows a black screen. Verify both builds before modifying prebuilt/d9mt.
+for dll in build/driver/d3d9.dll build/driver-x64/d3d9.dll; do
+  newer=0 compat=0
+  for t in $(strings -a "$dll" | sed -n 's/.*air64[_a-z0-9]*-apple-macosx\([0-9.]*\).*/\1/p'); do
+    if newer_than_min "$t"; then newer=$((newer + 1)); else compat=$((compat + 1)); fi
+  done
+  if [ "$compat" -eq 0 ] || [ "$compat" -lt "$newer" ]; then
+    echo "$dll: $newer metallibs for macOS newer than $MACOS_MIN but $compat Compat ones" >&2
+    exit 1
+  fi
+done
+
 rm -rf "$OUT"
 mkdir -p "$OUT"
 install -m 644 build/driver/d3d9.dll "$OUT/d3d9.dll"
@@ -97,22 +113,6 @@ cp -R LICENSE LICENSES THIRD_PARTY_NOTICES.md "$OUT/"
 # the bridge is LGPL-2.1-or-later: its license texts travel with winemetal.so/.dll
 mkdir -p "$OUT/bridge" && cp bridge/LICENSE bridge/COPYING.LIB "$OUT/bridge/"
 git rev-parse --short HEAD >"$OUT/VERSION"
-
-so_min="$(vtool -show-build "$OUT/winemetal.so" | awk '/minos/ { print $2 }')"
-newer_than_min "$so_min" && { echo "winemetal.so is built for macOS $so_min, newer than $MACOS_MIN" >&2; exit 1; }
-
-# Every embedded metallib for a newer macOS needs a Compat one for MACOS_MIN next to it,
-# or macOS 26 shows a black screen.
-for dll in "$OUT/d3d9.dll" "$OUT/d3d9-x64.dll"; do
-  newer=0 compat=0
-  for t in $(strings -a "$dll" | sed -n 's/.*air64[_a-z0-9]*-apple-macosx\([0-9.]*\).*/\1/p'); do
-    if newer_than_min "$t"; then newer=$((newer + 1)); else compat=$((compat + 1)); fi
-  done
-  if [ "$compat" -eq 0 ] || [ "$compat" -lt "$newer" ]; then
-    echo "${dll##*/}: $newer metallibs for macOS newer than $MACOS_MIN but $compat Compat ones" >&2
-    exit 1
-  fi
-done
 
 echo "[d9mt] built for macOS $MACOS_MIN (winemetal.so minos $so_min); $(cat build/bridge/air-codegen-id.txt)"
 echo "[d9mt] prebuilt/d9mt: $(ls "$OUT" | tr '\n' ' ')"
