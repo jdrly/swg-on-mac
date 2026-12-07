@@ -17,6 +17,7 @@
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
 #   KEEP=1                      keep the test root after a passing run
 set -euo pipefail
+trap 'rc=$?; echo "  FAIL test-fixtures aborted at line $LINENO (exit $rc)" >&2' ERR
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
@@ -148,7 +149,12 @@ fx_sandbox_isolation() {
 fx_instance_crud() {
   local out id1 id2 id3 id_punct id_long insp json_file
 
-  out="$(/bin/bash "$SWG_SH" server-create --name "SWG Restoration" --source installer --driver d9mt)"
+  local rc=0
+  out="$(/bin/bash "$SWG_SH" server-create --name "SWG Restoration" --source installer --driver d9mt)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '  diag server-create exit %d: %s\n' "$rc" "$out" >&2
+    return "$rc"
+  fi
   id1="$(printf '%s\n' "$out" | sed -n 's/^id=//p' | head -1)"
   check "creates slug swg-restoration" test "$id1" = "swg-restoration"
   check "creates managed game/ dir for installer source" test -d "$APP_SUP/servers/$id1/game"

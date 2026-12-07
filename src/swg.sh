@@ -297,7 +297,7 @@ json_validate() {
   case "$JSON_TOOL" in
     plutil)
       # plutil -lint validates syntax; converting to xml1 additionally rejects JSON null
-      plutil -lint -s "$f" >/dev/null 2>&1 && plutil -convert xml1 -o - "$f" >/dev/null 2>&1
+      plutil -lint -s "$f" >/dev/null 2>&1 && plutil -convert xml1 -o /dev/null "$f" >/dev/null 2>&1
       ;;
     jq)
       jq -e 'type == "object" and isempty(.. | select(. == null))' "$f" >/dev/null 2>&1
@@ -463,7 +463,7 @@ PY
 # Pure awk JSON string escaper via ENVIRON (preserves backslashes, escapes all chars < 0x20)
 json_quote() {
   SWG_JSON_STR="$1" LC_ALL=C awk 'BEGIN {
-    for (i = 0; i < 32; i++) {
+    for (i = 1; i < 32; i++) {
       c = sprintf("%c", i)
       if (i == 8) esc[c] = "\\b"
       else if (i == 9) esc[c] = "\\t"
@@ -483,6 +483,7 @@ json_quote() {
       else out = out ch
     }
     printf "\"%s\"", out
+    exit
   }'
 }
 
@@ -920,8 +921,16 @@ write_instance() {
     return 0
   fi
 
-  largs="$(json_array_format ${INST_LAUNCHER_ARGS[@]+"${INST_LAUNCHER_ARGS[@]}"})"
-  dargs="$(json_array_format ${INST_DIRECT_ARGS[@]+"${INST_DIRECT_ARGS[@]}"})"
+  if [ "${#INST_LAUNCHER_ARGS[@]}" -gt 0 ]; then
+    largs="$(json_array_format "${INST_LAUNCHER_ARGS[@]}")"
+  else
+    largs="[]"
+  fi
+  if [ "${#INST_DIRECT_ARGS[@]}" -gt 0 ]; then
+    dargs="$(json_array_format "${INST_DIRECT_ARGS[@]}")"
+  else
+    dargs="[]"
+  fi
 
   mkdir -p "$(server_dir "$INST_ID")"
   {
