@@ -617,6 +617,8 @@ final class ServerStore {
   private var activeOperationId: UUID?
   private var runningLaunches: [String: Process] = [:]
   private var launchErrors: [String: String] = [:]
+  private var launchMessages: [String: String] = [:]
+  private var stoppedServerIds: Set<String> = []
   private var lastError: String?
   private var doneMessage: String?
   private let script: URL
@@ -974,6 +976,9 @@ final class ServerStore {
       utilityMessage = "No running Wine processes found for this prefix."
       return
     }
+    if runningServerIds.contains(serverId) {
+      stoppedServerIds.insert(serverId)
+    }
     let home = SystemStatus.effectiveHome()
     let env = Self.cleanWineEnvironment(home: home, prefix: prefixDir)
     DispatchQueue.global(qos: .userInitiated).async {
@@ -993,6 +998,7 @@ final class ServerStore {
       } catch {
         DispatchQueue.main.async {
           MainActor.assumeIsolated {
+            self.stoppedServerIds.remove(serverId)
             self.settingError = "Could not stop Wine processes: \(error.localizedDescription)"
           }
         }
@@ -1045,7 +1051,11 @@ final class ServerStore {
     lastCreatedId = nil
     lastError = nil
     doneMessage = nil
-    if let serverId { launchErrors.removeValue(forKey: serverId) }
+    if let serverId {
+      launchErrors.removeValue(forKey: serverId)
+      launchMessages.removeValue(forKey: serverId)
+      stoppedServerIds.remove(serverId)
+    }
 
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -1103,12 +1113,15 @@ final class ServerStore {
 
   private func handle(_ line: String, kind: OperationKind, runId: UUID, serverId: String?) {
     guard activeOperationId == runId else {
-      // Detached running game session: keep appending output to the log and remember any @error.
+      // Detached running game session: keep appending output to the log and remember any failure message.
       if line.hasPrefix("@error "), let sid = serverId {
         let err = String(line.dropFirst(7))
         launchErrors[sid] = err
         log.append("✕ " + err)
       } else if !line.isEmpty {
+        if let sid = serverId, !line.hasPrefix("@") {
+          launchMessages[sid] = line
+        }
         log.append(line)
       }
       return
@@ -1179,9 +1192,15 @@ final class ServerStore {
       if let sid = serverId {
         runningLaunches.removeValue(forKey: sid)
         runningServerIds.remove(sid)
+        let userStopped = stoppedServerIds.remove(sid) != nil
         let err = launchErrors.removeValue(forKey: sid)
-        if exitCode != 0, let err, !isBusy {
-          phase = .failed(.launch, err)
+        let msg = launchMessages.removeValue(forKey: sid)
+        if exitCode != 0, !userStopped, !isBusy {
+          let name = servers.first(where: { $0.id == sid })?.displayName ?? sid
+          phase = .failed(
+            .launch,
+            err ?? msg ?? "\(name) exited with status \(exitCode). See wine.log in Collect Logs."
+          )
         }
         let scriptURL = script
         Task { await loadState(scriptURL: scriptURL) }

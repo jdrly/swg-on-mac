@@ -430,6 +430,12 @@ struct SettingsView: View {
           let items = FolderScanner.inspectDriveC(server: server, appSupport: store.status.appSupport)
           pendingReset = ResetConfirmation(server: server, driveCItems: items)
         }
+        .disabled(store.isPlaying(serverId: server.id))
+        .help(
+          store.isPlaying(serverId: server.id)
+            ? "Stop this server's running Wine processes before resetting its prefix."
+            : ""
+        )
       } label: {
         Text("Reset Wine Prefix")
         Text("Rebuilds this server's Wine prefix and D3DX setup while keeping all game files.")
