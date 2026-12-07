@@ -145,12 +145,26 @@ redact() {
       }
       return res s
     }
-    function secrets(s,    ls, res, p) {
+    function secrets(s,    ls, res, p, q, k, ch, endq) {
       ls = tolower(s); res = ""
       while (match(ls, secret_key)) {
         p = RSTART + RLENGTH - 1
         res = res substr(s, 1, p); s = substr(s, p + 1); ls = substr(ls, p + 1)
-        if (match(ls, secret_value)) {
+        q = substr(res, length(res), 1)
+        if (q == "\"" || q == "\047") {
+          endq = 0
+          for (k = 1; k <= length(s); k++) {
+            ch = substr(s, k, 1)
+            if (ch == "\\") { k++; continue }
+            if (ch == q) { endq = k; break }
+          }
+          if (endq > 0) {
+            res = res "REDACTED" q
+            s = substr(s, endq + 1); ls = substr(ls, endq + 1)
+          } else {
+            res = res "REDACTED"; s = ""; ls = ""
+          }
+        } else if (match(ls, secret_value)) {
           res = res "REDACTED"; s = substr(s, RLENGTH + 1); ls = substr(ls, RLENGTH + 1)
         }
       }
@@ -343,11 +357,21 @@ fi
 # 5. Fail-closed leak check: omit any file that still contains raw sensitive data
 cat >"$work/leak-patterns" <<'EOF'
 eyJ[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]{4}
+[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z]+
 [Ss]erial[[:space:]]+[Nn]umber
 [Hh]ardware[[:space:]]+UUID
 [Pp]rovisioning[[:space:]]+UDID
 [Ll]ogin[Cc]lient[Ee]nc[Hh]ashed[Pp]assword[[:space:]]*=
 EOF
+
+identities_file="$work/identities"
+SWG_USER="$USER_NAME" SWG_NAME="$FULL_NAME" LC_ALL=C awk 'BEGIN {
+  split("admin user users mac test game wine java guest root home apple swg shared crossover ubuntu", w, " ")
+  for (i in w) common[w[i]] = 1
+  u = ENVIRON["SWG_USER"]; fn = ENVIRON["SWG_NAME"]
+  if (length(u) >= 2 && !(tolower(u) in common)) print u
+  if (length(fn) >= 3) print fn
+}' >"$identities_file"
 
 found_match() {
   local rc=0
@@ -370,6 +394,7 @@ while IFS= read -r rel; do
   f="$out/$rel"
   if { [ -s "$literals" ] && found_name "$f" -i -F -f "$literals"; } ||
      { [ -s "$literals_short" ] && found_name "$f" -i -w -F -f "$literals_short"; } ||
+     { [ -s "$identities_file" ] && found_name "$f" -i -w -F -f "$identities_file"; } ||
      { [ -s "$accounts_file" ] && found_name "$f" -i -w -F -f "$accounts_file"; } ||
      { [ -n "$HOME" ] && found_match -F -e "$HOME/" "$f"; } ||
      { [ -n "$H" ] && found_match -F -e "$H/" "$f"; } ||

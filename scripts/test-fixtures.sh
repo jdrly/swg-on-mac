@@ -171,6 +171,16 @@ fx_instance_crud() {
   id_long="$(/bin/bash "$SWG_SH" server-create --name "A Very Long Star Wars Galaxies Community Server Name Exceeding Sixty Characters Total" --source installer | sed -n 's/^id=//p' | head -1)"
   check "long slug truncated to <= 60 chars" test "${#id_long}" -le 60
 
+  # Backslash and escape sequence preservation in JSON strings (Windows args & names)
+  local id_bs bs_json
+  id_bs="$(/bin/bash "$SWG_SH" server-create --name 'Back\slash \n Name' --source installer --launcher "Launcher.exe" --launcher-arg 'C:\foo' --launcher-arg 'C:\Games\new' | sed -n 's/^id=//p' | head -1)"
+  bs_json="$APP_SUP/servers/$id_bs/instance.json"
+  check "creates server with backslashes in name and Windows args" test -f "$bs_json"
+  check "preserves literal backslash-n in displayName" grep -qF 'displayName=Back\slash \n Name' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id_bs")"
+  check "preserves literal C:\\foo in instance.json" grep -qF '"C:\\foo"' "$bs_json"
+  check "preserves literal C:\\Games\\new in instance.json" grep -qF '"C:\\Games\\new"' "$bs_json"
+  /bin/bash "$SWG_SH" server-remove "$id_bs" --delete-game >/dev/null
+
   # Rename keeps id stable
   /bin/bash "$SWG_SH" server-update "$id1" --name "Restoration III" >/dev/null
   insp="$(/bin/bash "$SWG_SH" server-inspect "$id1")"
@@ -286,10 +296,21 @@ fx_link_existing_folder() {
   local missing_dir="$ROOT/external/vanished-volume"
   mkdir -p "$missing_dir"
   printf 'MZ' >"$missing_dir/Launcher.exe"
-  id="$(/bin/bash "$SWG_SH" link-folder --path "$missing_dir" --name "Vanished" --launcher "Launcher.exe" --no-prefix | sed -n 's/^id=//p' | head -1)"
+  out="$(/bin/bash "$SWG_SH" link-folder --path "$missing_dir" --name "BadLink" --launcher "../evil.exe" --no-prefix 2>&1 || true)"
+  check "link-folder surfaces @error from invalid --launcher" grep -q '^@error ' <<<"$out"
+  id="$(/bin/bash "$SWG_SH" link-folder --path "$missing_dir" --name "Vanished" --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
+  mkdir -p "$APP_SUP/servers/$id/prefix/drive_c/Program Files/Stuff"
+  printf 'keep-linked-dc' >"$APP_SUP/servers/$id/prefix/drive_c/Program Files/Stuff/game.dat"
+  # Linked server --preserve-drive-c must refuse without deleting prefix
+  out="$(/bin/bash "$SWG_SH" reset-prefix "$id" --confirm --preserve-drive-c 2>&1 || true)"
+  check "linked reset-prefix --preserve-drive-c refuses" grep -q '^@error ' <<<"$out"
+  check "linked reset-prefix --preserve-drive-c keeps drive_c file intact" test -f "$APP_SUP/servers/$id/prefix/drive_c/Program Files/Stuff/game.dat"
+  check "linked reset-prefix warning names the single drive_c item" grep -q 'Program Files/Stuff' <<<"$out"
   rm -rf "$missing_dir"
   check_fail "launch fails when linked gamePath is missing" /bin/bash "$SWG_SH" launch "$id"
   check "launch never creates empty directory at missing linked gamePath" test ! -e "$missing_dir"
+  check_fail "reset-prefix refuses before deleting prefix when linked gamePath is missing" /bin/bash "$SWG_SH" reset-prefix "$id" --confirm
+  check "existing prefix preserved when linked gamePath is missing on reset" test -d "$APP_SUP/servers/$id/prefix"
   /bin/bash "$SWG_SH" server-remove "$id" >/dev/null
 }
 
@@ -373,6 +394,7 @@ fx_prefix_lifecycle_and_installer() {
   fi
   check "Game Mode loader matches engine loader" cmp -s "$APP_SUP/engines/cx-26.3.0-8-x86_64/lib/wine/x86_64-unix/wine" "$gm/Contents/MacOS/SWGGame"
   check "Game Mode ntdll.so symlink present" test -L "$gm/Contents/MacOS/ntdll.so"
+  check "Game Mode ntdll.so symlink resolves to existing engine file" test -e "$gm/Contents/MacOS/ntdll.so"
 
   # Create server & prepare prefix
   local out id prefix
@@ -401,11 +423,17 @@ fx_prefix_lifecycle_and_installer() {
   plant_stub_engine "arm64-fex-test" "arm64"
   check_fail "refuses engine mismatch without deleting prefix" env SWG_ON_MAC_ENGINE_ID="arm64-fex-test" SWG_ON_MAC_ENGINE_ARCH="arm64" /bin/bash "$SWG_SH" prepare-prefix "$id"
   check "sentinel intact after refused engine mismatch" test -f "$prefix/in-place-sentinel"
+  check_fail "ensure-d3dx9 refuses engine mismatch without rewriting stamp" env SWG_ON_MAC_ENGINE_ID="arm64-fex-test" SWG_ON_MAC_ENGINE_ARCH="arm64" /bin/bash "$SWG_SH" ensure-d3dx9 "$id"
+  check "stamp engine_id untouched after refused ensure-d3dx9" grep -qx 'engine_id=cx-26.3.0-8-x86_64' "$prefix/.engine-stamp"
 
   mv "$prefix/.engine-stamp" "$ROOT/saved-stamp"
   check_fail "refuses missing .engine-stamp without deleting prefix" /bin/bash "$SWG_SH" prepare-prefix "$id"
   check "sentinel intact after refused missing stamp" test -f "$prefix/in-place-sentinel"
+  check_fail "ensure-d3dx9 refuses missing .engine-stamp" /bin/bash "$SWG_SH" ensure-d3dx9 "$id"
+  check "ensure-d3dx9 did not create stamp over missing stamp" test ! -f "$prefix/.engine-stamp"
   mv "$ROOT/saved-stamp" "$prefix/.engine-stamp"
+  check "ensure-d3dx9 succeeds on valid prefix and preserves driver_applied" /bin/bash "$SWG_SH" ensure-d3dx9 "$id" >/dev/null
+  check "ensure-d3dx9 preserved driver_applied=mullion from authoritative stamp" grep -qx 'driver_applied=mullion' "$prefix/.engine-stamp"
 
   # Run Installer flow (NSIS detection -> /D=S:\, auto-detection of executable, existing instance reuse)
   local nsis_exe="$ROOT/Infinity-Setup.exe"
@@ -421,37 +449,51 @@ fx_prefix_lifecycle_and_installer() {
   check "re-running installer preserves existing game files" test -f "$APP_SUP/servers/$id/game/user.cfg"
   check "re-running installer does not create duplicate server" test "$(/bin/bash "$SWG_SH" server-list | wc -l | tr -d ' ')" = "1"
 
-  # Reset Wine Prefix safety: drive_c warning, --confirm gate, --preserve-drive-c
-  mkdir -p "$prefix/drive_c/Program Files/InfinityApp" "$CACHES/shaders/$id/mullion"
-  printf 'MZ-dc' >"$prefix/drive_c/Program Files/InfinityApp/InfinityLauncher.exe"
+  # Reset Wine Prefix safety: nested drive_c items, warning names all items, --confirm gate, --preserve-drive-c
+  mkdir -p "$prefix/drive_c/Program Files/InfinityApp/bin" \
+           "$prefix/drive_c/users/crossover/AppData/Local/InfinityData" \
+           "$prefix/drive_c/SWGCustom" \
+           "$CACHES/shaders/$id/mullion"
+  printf 'MZ-dc' >"$prefix/drive_c/Program Files/InfinityApp/bin/InfinityLauncher.exe"
+  printf 'MZ-client' >"$prefix/drive_c/Program Files/InfinityApp/SwgClient_r.exe"
+  printf 'game-tre' >"$prefix/drive_c/Program Files/InfinityApp/data.tre"
+  printf 'save-dat' >"$prefix/drive_c/users/crossover/AppData/Local/InfinityData/save.dat"
+  printf 'custom-tre' >"$prefix/drive_c/SWGCustom/mod.tre"
   printf 'cached-shader' >"$CACHES/shaders/$id/mullion/shader.bin"
-  /bin/bash "$SWG_SH" server-update "$id" --launcher "C:/Program Files/InfinityApp/InfinityLauncher.exe" >/dev/null
+  /bin/bash "$SWG_SH" server-update "$id" \
+    --launcher "C:/Program Files/InfinityApp/bin/InfinityLauncher.exe" \
+    --direct-client "C:/Program Files/InfinityApp/SwgClient_r.exe" >/dev/null
 
   out="$(/bin/bash "$SWG_SH" reset-prefix "$id" 2>&1 || true)"
   check "reset-prefix without --confirm refuses and warns about drive_c" grep -q 'prefix/drive_c/' <<<"$out"
+  check "reset-prefix warning lists top-level drive_c/SWGCustom" grep -q 'drive_c:SWGCustom' <<<"$out"
+  check "reset-prefix warning lists last item (AppData/Local/InfinityData)" grep -q 'AppData/Local/InfinityData' <<<"$out"
   check "unconfirmed reset-prefix keeps prefix intact" test -f "$prefix/in-place-sentinel"
 
   /bin/bash "$SWG_SH" reset-prefix "$id" --confirm --preserve-drive-c >/dev/null
   check "confirmed reset-prefix rebuilds prefix (old sentinel gone)" test ! -f "$prefix/in-place-sentinel"
   check "confirmed reset-prefix clears shader cache" test ! -f "$CACHES/shaders/$id/mullion/shader.bin"
   check "confirmed reset-prefix preserves managed game/user.cfg" test -f "$APP_SUP/servers/$id/game/user.cfg"
-  check "--preserve-drive-c moves drive_c app into managed game/" test -f "$APP_SUP/servers/$id/game/InfinityApp/InfinityLauncher.exe"
-  check "--preserve-drive-c updates launcher.executable" grep -qx 'launcher_executable=InfinityApp/InfinityLauncher.exe' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id")"
+  check "--preserve-drive-c moves entire InfinityApp dir including data.tre" test -f "$APP_SUP/servers/$id/game/InfinityApp/data.tre"
+  check "--preserve-drive-c moves nested launcher binary" test -f "$APP_SUP/servers/$id/game/InfinityApp/bin/InfinityLauncher.exe"
+  check "--preserve-drive-c moves AppData/Local/InfinityData" test -f "$APP_SUP/servers/$id/game/InfinityData/save.dat"
+  check "--preserve-drive-c moves top-level drive_c/SWGCustom" test -f "$APP_SUP/servers/$id/game/SWGCustom/mod.tre"
+  check "--preserve-drive-c updates launcher.executable" grep -qx 'launcher_executable=InfinityApp/bin/InfinityLauncher.exe' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id")"
+  check "--preserve-drive-c updates directClient.executable" grep -qx 'direct_client_executable=InfinityApp/SwgClient_r.exe' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id")"
   check "rebuilt prefix re-establishes dosdevices/s:" test "$(readlink "$prefix/dosdevices/s:")" = "$APP_SUP/servers/$id/game"
 
   # Launch via wine-wrapper.sh (launcher + directClient + log rotation + lastPlayedAt)
-  printf 'MZclient' >"$APP_SUP/servers/$id/game/SwgClient_r.exe"
-  /bin/bash "$SWG_SH" server-update "$id" --direct-client "SwgClient_r.exe" --direct-client-arg "--windowed" >/dev/null
+  /bin/bash "$SWG_SH" server-update "$id" --direct-client-arg "--windowed" >/dev/null
   : >"$ROOT/stub-wine-trace.log"
   /bin/bash "$SWG_SH" launch "$id" >/dev/null
-  check "launch runs launcher via wine-wrapper with S:\\ path" grep -q 'S:\\InfinityApp\\InfinityLauncher.exe' "$ROOT/stub-wine-trace.log"
+  check "launch runs launcher via wine-wrapper with S:\\ path" grep -q 'S:\\InfinityApp\\bin\\InfinityLauncher.exe' "$ROOT/stub-wine-trace.log"
   check "launch writes wine.log header" grep -q '^SWG on Mac ' "$LOGS/servers/$id/wine.log"
   check "launch writes effective-env.txt" test -f "$LOGS/servers/$id/effective-env.txt"
   check "launch updates lastPlayedAt in instance.json" grep -q '^lastPlayedAt=20' <<<"$(/bin/bash "$SWG_SH" server-inspect "$id")"
 
   /bin/bash "$SWG_SH" launch "$id" --direct >/dev/null
   check "second launch rotates previous wine.log to wine.log.1" test -f "$LOGS/servers/$id/wine.log.1"
-  check "launch --direct runs SwgClient_r.exe with args" grep -q 'S:\\SwgClient_r.exe --windowed' "$ROOT/stub-wine-trace.log"
+  check "launch --direct runs preserved SwgClient_r.exe with args" grep -q 'S:\\InfinityApp\\SwgClient_r.exe --windowed' "$ROOT/stub-wine-trace.log"
 
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
@@ -488,7 +530,7 @@ EOF
   cat >"$LOGS/servers/$id/wine.log" <<'EOF'
 SWG on Mac dev: server swg-redact-test, engine cx-26.3.0-8-x86_64 (x86_64), driver d9mt
 user=testalice account=galaxyskywalker secondpilot C:\users\testalice\AppData
-auth header: password=SuperSecretPass123! token=eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWxpY2UifQ.signature123
+auth header: password=SuperSecretPass123! "password": "two secret words" token=eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWxpY2UifQ.signature123
 network: local 127.0.0.1 remote 192.168.42.99 mac aa:bb:cc:dd:ee:ff version 4.1.2.0
 EOF
 
@@ -523,6 +565,8 @@ EOF
     "galaxyskywalker" \
     "secondpilot" \
     "SuperSecretPass123" \
+    "two secret words" \
+    "secret words" \
     "TOPSECRETBASE64PASSWORD" \
     "PlainTextSecretPassword99" \
     "alice.skywalker@example.com" \

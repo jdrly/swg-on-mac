@@ -178,6 +178,14 @@ copy_atomic() {
 
 # --- Per-target atomic directory locking with stale PID reclamation (ADR 0004)
 ACTIVE_LOCKS=""
+PENDING_SERVER_DIR=""
+
+on_exit() {
+  release_locks
+  if [ -n "$PENDING_SERVER_DIR" ] && [ ! -f "$PENDING_SERVER_DIR/instance.json" ]; then
+    rm -rf "$PENDING_SERVER_DIR" 2>/dev/null || true
+  fi
+}
 
 release_locks() {
   local line lockdir owner
@@ -192,10 +200,10 @@ release_locks() {
   ACTIVE_LOCKS=""
 }
 
-trap 'release_locks' EXIT
+trap 'on_exit' EXIT
 
 lock_acquire() {
-  local lockdir=$1 timeout="${SWG_LOCK_TIMEOUT:-10}" max_ticks ticks=0 empty_ticks=0 pid stale
+  local lockdir=$1 timeout="${SWG_LOCK_TIMEOUT:-10}" max_ticks ticks=0 empty_ticks=0 pid stale moved_pid
   case "$timeout" in ''|*[!0-9]*) timeout=10 ;; esac
   max_ticks=$((timeout * 10))
   [ "$max_ticks" -ge 1 ] || max_ticks=1
@@ -216,22 +224,39 @@ $ACTIVE_LOCKS"
     if [ -n "$pid" ]; then
       empty_ticks=0
       if ! kill -0 "$pid" 2>/dev/null; then
-        # Stale lock left by a dead process: move aside atomically so only one waiter reclaims it
+        # Stale lock left by a dead process: move aside atomically and re-verify PID before deleting
         stale="$lockdir.stale.$$"
         if mv "$lockdir" "$stale" 2>/dev/null; then
-          rm -rf "$stale" 2>/dev/null || true
-          log "reclaimed stale lock $lockdir (dead pid $pid)"
+          moved_pid=""
+          if [ -f "$stale/pid" ]; then
+            moved_pid="$(tr -cd '0-9' <"$stale/pid" 2>/dev/null || true)"
+          fi
+          if [ -n "$moved_pid" ] && [ "$moved_pid" != "$pid" ] && kill -0 "$moved_pid" 2>/dev/null; then
+            # Another waiter acquired a live lock between our read and mv: put it back
+            mv "$stale" "$lockdir" 2>/dev/null || true
+          else
+            rm -rf "$stale" 2>/dev/null || true
+            log "reclaimed stale lock $lockdir (dead pid $pid)"
+          fi
         fi
         continue
       fi
     else
       empty_ticks=$((empty_ticks + 1))
       if [ "$empty_ticks" -ge 5 ]; then
-        # Abandoned lock dir with no PID file after brief grace period
+        # Abandoned lock dir with no PID file after brief grace period: re-verify after move
         stale="$lockdir.stale.$$"
         if mv "$lockdir" "$stale" 2>/dev/null; then
-          rm -rf "$stale" 2>/dev/null || true
-          log "reclaimed stale lock $lockdir (missing pid)"
+          moved_pid=""
+          if [ -f "$stale/pid" ]; then
+            moved_pid="$(tr -cd '0-9' <"$stale/pid" 2>/dev/null || true)"
+          fi
+          if [ -n "$moved_pid" ] && kill -0 "$moved_pid" 2>/dev/null; then
+            mv "$stale" "$lockdir" 2>/dev/null || true
+          else
+            rm -rf "$stale" 2>/dev/null || true
+            log "reclaimed stale lock $lockdir (missing pid)"
+          fi
         fi
         empty_ticks=0
         continue
@@ -443,15 +468,29 @@ PY
   esac
 }
 
-# Pure awk JSON string escaper (zero external deps, bash 3.2 safe)
+# Pure awk JSON string escaper via ENVIRON (preserves backslashes, escapes all chars < 0x20)
 json_quote() {
-  LC_ALL=C awk -v s="$1" 'BEGIN {
-    gsub(/\\/, "\\\\", s)
-    gsub(/"/, "\\\"", s)
-    gsub(/\t/, "\\t", s)
-    gsub(/\r/, "\\r", s)
-    gsub(/\n/, "\\n", s)
-    printf "\"%s\"", s
+  SWG_JSON_STR="$1" LC_ALL=C awk 'BEGIN {
+    for (i = 0; i < 32; i++) {
+      c = sprintf("%c", i)
+      if (i == 8) esc[c] = "\\b"
+      else if (i == 9) esc[c] = "\\t"
+      else if (i == 10) esc[c] = "\\n"
+      else if (i == 12) esc[c] = "\\f"
+      else if (i == 13) esc[c] = "\\r"
+      else esc[c] = sprintf("\\u%04x", i)
+    }
+    s = ENVIRON["SWG_JSON_STR"]
+    out = ""
+    n = length(s)
+    for (i = 1; i <= n; i++) {
+      ch = substr(s, i, 1)
+      if (ch == "\\") out = out "\\\\"
+      else if (ch == "\"") out = out "\\\""
+      else if (ch in esc) out = out esc[ch]
+      else out = out ch
+    }
+    printf "\"%s\"", out
   }'
 }
 
@@ -538,7 +577,8 @@ valid_nonneg_int() {
 }
 
 valid_mouse_speed() {
-  LC_ALL=C awk -v s="$1" 'BEGIN {
+  SWG_MOUSE_SPEED="$1" LC_ALL=C awk 'BEGIN {
+    s = ENVIRON["SWG_MOUSE_SPEED"]
     if (s !~ /^[0-9]+(\.[0-9]+)?$/) exit 1
     exit !(s + 0 >= 0.1 && s + 0 <= 10.0)
   }'
@@ -1314,7 +1354,7 @@ EOF
     cp "$loader" "$new_app/Contents/MacOS/SWGGame"
   fi
   chmod 755 "$new_app/Contents/MacOS/SWGGame"
-  ln -s "../../../../engines/$ENGINE_ID/$unix_dir/ntdll.so" "$new_app/Contents/MacOS/ntdll.so"
+  ln -s "../../../../../engines/$ENGINE_ID/$unix_dir/ntdll.so" "$new_app/Contents/MacOS/ntdll.so"
   printf 'engine_id=%s\nengine_arch=%s\nloader=%s\n' "$ENGINE_ID" "$ENGINE_ARCH" "$loader" \
     | put_atomic "$new_app/Contents/.source" 644
 
@@ -1509,7 +1549,11 @@ prepare_prefix_locked() {
       phase 2
       step "Initializing isolated Wine prefix for $INST_NAME"
       [ -n "$DRY" ] || mkdir -p "$prefix"
-      wine_in_prefix "$prefix" wineboot -u || { stop_prefix_wine "$prefix"; die "Wine could not initialize prefix for $INST_ID."; }
+      if ! wine_in_prefix "$prefix" wineboot -u; then
+        stop_prefix_wine "$prefix"
+        [ -n "$DRY" ] || rm -rf "$prefix"
+        die "Wine could not initialize prefix for $INST_ID."
+      fi
       stop_prefix_wine "$prefix"
       ;;
     needs-repair|ready)
@@ -1550,6 +1594,10 @@ inspect_drive_c() {
     C:/*) found="${found}launcher:$INST_LAUNCHER_EXE
 " ;;
   esac
+  case "$INST_LAUNCHER_CWD" in
+    C:/*) found="${found}launcher_cwd:$INST_LAUNCHER_CWD
+" ;;
+  esac
   if [ "$INST_HAS_DIRECT" = "true" ]; then
     case "$INST_DIRECT_EXE" in
       C:/*) found="${found}directClient:$INST_DIRECT_EXE
@@ -1558,6 +1606,16 @@ inspect_drive_c() {
   fi
 
   if [ -d "$prefix/drive_c" ]; then
+    # Top-level non-default directories/files in drive_c (e.g. C:\SWG, C:\Games)
+    for sub in "$prefix/drive_c"/*; do
+      [ -e "$sub" ] || continue
+      base="${sub##*/}"
+      case "$base" in
+        windows|Windows|"Program Files"|"Program Files (x86)"|ProgramData|users|openal|d9mt) continue ;;
+      esac
+      found="${found}drive_c:$base
+"
+    done
     for d in "$prefix/drive_c/Program Files" "$prefix/drive_c/Program Files (x86)"; do
       [ -d "$d" ] || continue
       for sub in "$d"/*; do
@@ -1570,7 +1628,18 @@ inspect_drive_c() {
 "
       done
     done
-    for d in "$prefix/drive_c/users"/*/AppData/Local; do
+    if [ -d "$prefix/drive_c/ProgramData" ]; then
+      for sub in "$prefix/drive_c/ProgramData"/*; do
+        [ -e "$sub" ] || continue
+        base="${sub##*/}"
+        case "$base" in
+          Microsoft|"Package Cache") continue ;;
+        esac
+        found="${found}drive_c:${sub#"$prefix/drive_c/"}
+"
+      done
+    fi
+    for d in "$prefix/drive_c/users"/*/AppData/Local "$prefix/drive_c/users"/*/AppData/Roaming; do
       [ -d "$d" ] || continue
       for sub in "$d"/*; do
         [ -e "$sub" ] || continue
@@ -1586,31 +1655,70 @@ inspect_drive_c() {
   printf '%s' "$found"
 }
 
-# Preserve self-contained game directories from drive_c into managed servers/<id>/game/
-preserve_drive_c_for_installer() {
-  local prefix=$1 gpath=$2 rel dir_rel src_dir dst_name dst_dir exe_name
-  [ "$INST_SOURCE" = "installer" ] || return 0
+# Rewrite a C:/... entry path if it lives under moved top-level drive_c item <old_rel> -> <new_rel>
+rewrite_preserved_entry() {
+  local entry=$1 old_rel=$2 new_rel=$3
+  case "$entry" in
+    "C:/$old_rel")
+      printf '%s\n' "$new_rel" ;;
+    "C:/$old_rel/"*)
+      printf '%s/%s\n' "$new_rel" "${entry#"C:/$old_rel/"}" ;;
+    *)
+      printf '%s\n' "$entry" ;;
+  esac
+}
+
+# Preserve every listed drive_c item into managed servers/<id>/game/ before prefix deletion.
+# Refuses (without deleting prefix) if source is "linked" or if any item cannot be safely moved.
+preserve_drive_c_items() {
+  local prefix=$1 gpath=$2 dc_items=$3 line rel src base dst_name dst
+  if [ "$INST_SOURCE" != "installer" ]; then
+    die "Cannot use --preserve-drive-c on linked server '$INST_ID': move files out of $prefix/drive_c/ manually before resetting, or omit --preserve-drive-c to confirm deletion."
+  fi
   mkdir -p "$gpath"
 
+  # Move every discovered drive_c:<rel> item (preserving full top-level install directories)
+  while IFS= read -r line; do
+    case "$line" in
+      drive_c:*) rel="${line#drive_c:}" ;;
+      *) continue ;;
+    esac
+    src="$prefix/drive_c/$rel"
+    [ -e "$src" ] || continue
+    base="${rel##*/}"
+    dst_name="$base"
+    if [ -e "$gpath/$dst_name" ]; then
+      die "Cannot preserve drive_c/$rel: destination '$gpath/$dst_name' already exists. Move or rename it before resetting the prefix."
+    fi
+    dst="$gpath/$dst_name"
+    mv "$src" "$dst" || die "Failed to move $src to $dst; prefix was not deleted."
+    say "Preserved drive_c/$rel into managed game folder ($dst_name)"
+
+    if [ -n "$INST_LAUNCHER_EXE" ]; then
+      INST_LAUNCHER_EXE="$(rewrite_preserved_entry "$INST_LAUNCHER_EXE" "$rel" "$dst_name")"
+    fi
+    if [ -n "$INST_LAUNCHER_CWD" ]; then
+      INST_LAUNCHER_CWD="$(rewrite_preserved_entry "$INST_LAUNCHER_CWD" "$rel" "$dst_name")"
+    fi
+    if [ "$INST_HAS_DIRECT" = "true" ] && [ -n "$INST_DIRECT_EXE" ]; then
+      INST_DIRECT_EXE="$(rewrite_preserved_entry "$INST_DIRECT_EXE" "$rel" "$dst_name")"
+    fi
+  done <<EOF
+$dc_items
+EOF
+
+  # Verify no configured C:/... entry point still references an unmoved file inside drive_c
   case "$INST_LAUNCHER_EXE" in
-    C:/*)
-      rel="${INST_LAUNCHER_EXE#C:/}"
-      if [ -f "$prefix/drive_c/$rel" ]; then
-        dir_rel="${rel%/*}"
-        exe_name="${rel##*/}"
-        if [ "$dir_rel" != "$rel" ] && [ -d "$prefix/drive_c/$dir_rel" ]; then
-          src_dir="$prefix/drive_c/$dir_rel"
-          dst_name="${dir_rel##*/}"
-          dst_dir="$gpath/$dst_name"
-          if [ ! -e "$dst_dir" ]; then
-            mv "$src_dir" "$dst_dir"
-            INST_LAUNCHER_EXE="$dst_name/$exe_name"
-            say "Preserved $dir_rel into managed game folder ($INST_LAUNCHER_EXE)"
-          fi
-        fi
-      fi
-      ;;
+    C:/*) die "Cannot preserve launcher.executable ($INST_LAUNCHER_EXE): target was not moved out of drive_c/. Prefix was not deleted." ;;
   esac
+  case "$INST_LAUNCHER_CWD" in
+    C:/*) die "Cannot preserve launcher.workingDirectory ($INST_LAUNCHER_CWD): target was not moved out of drive_c/. Prefix was not deleted." ;;
+  esac
+  if [ "$INST_HAS_DIRECT" = "true" ]; then
+    case "$INST_DIRECT_EXE" in
+      C:/*) die "Cannot preserve directClient.executable ($INST_DIRECT_EXE): target was not moved out of drive_c/. Prefix was not deleted." ;;
+    esac
+  fi
 }
 
 # Scan resolved game folder first, then standard drive_c install paths for candidate .exe binaries
@@ -1814,6 +1922,7 @@ cmd_server_create() {
     return 0
   fi
   id="$(reserve_server_slug "$name")"
+  PENDING_SERVER_DIR="$(server_dir "$id")"
   lock_acquire "$(server_lock "$id")"
 
   reset_instance_vars
@@ -1837,6 +1946,7 @@ cmd_server_create() {
     mkdir -p "$(server_dir "$id")/game"
   fi
   write_instance
+  PENDING_SERVER_DIR=""
   write_server_runtime
   lock_release "$(server_lock "$id")"
 
@@ -2177,7 +2287,7 @@ cmd_reset_prefix() {
   dc_items="$(inspect_drive_c "$prefix")"
   if [ -n "$dc_items" ]; then
     warn "Files or entry points found inside prefix/drive_c/ for $id:"
-    printf '%s' "$dc_items" | while IFS= read -r item; do
+    printf '%s\n' "$dc_items" | while IFS= read -r item; do
       [ -n "$item" ] || continue
       warn "  $item"
     done
@@ -2190,13 +2300,21 @@ cmd_reset_prefix() {
     die "Resetting prefix for $id requires --confirm."
   fi
 
+  # Pre-flight rebuildability checks BEFORE removing the existing prefix
+  if [ "$INST_DRIVER" = "mullion" ]; then
+    require_mullion_supported
+  fi
+  if [ "$INST_SOURCE" = "linked" ]; then
+    [ -d "$gpath" ] && [ -r "$gpath" ] || die "Linked game folder is missing or unreadable: $gpath (existing prefix was not deleted)."
+  fi
+
   phase 1
   step "Stopping Wine session for $INST_NAME"
   stop_prefix_wine "$prefix"
 
   if [ "$preserve" -eq 1 ] && [ -n "$dc_items" ] && [ -z "$DRY" ]; then
-    step "Preserving self-contained game files from drive_c/"
-    preserve_drive_c_for_installer "$prefix" "$gpath"
+    step "Preserving game files from drive_c/"
+    preserve_drive_c_items "$prefix" "$gpath" "$dc_items"
     write_instance
   fi
 
@@ -2217,7 +2335,7 @@ cmd_reset_prefix() {
 }
 
 cmd_ensure_d3dx9() {
-  local id="${1:-}" prefix
+  local id="${1:-}" prefix state
   [ -n "$id" ] || die "Usage: swg.sh ensure-d3dx9 <id>"
   init_logfile
   valid_id "$id" || die "Invalid server id: $id"
@@ -2226,10 +2344,24 @@ cmd_ensure_d3dx9() {
   lock_acquire "$(server_lock "$id")"
   load_instance "$id"
   prefix="$(server_prefix "$id")"
-  [ -d "$prefix" ] || die "Prefix does not exist for $id. Run prepare-prefix first."
+  state="$(prefix_state_of "$id")"
+  if [ -d "$prefix" ]; then
+    read_prefix_stamp "$prefix" || true
+  fi
+  case "$state" in
+    missing)
+      die "Prefix does not exist for $id. Run prepare-prefix first."
+      ;;
+    stamp-missing)
+      die "Prefix at $prefix exists without a valid .engine-stamp. Refusing to modify stamp; run 'reset-prefix $id --confirm' after verifying drive_c."
+      ;;
+    engine-mismatch)
+      die "Prefix at $prefix belongs to engine '$STAMP_ENGINE_ID' ($STAMP_ENGINE_ARCH), but active engine is '$ENGINE_ID' ($ENGINE_ARCH). Refusing to modify stamp; run 'reset-prefix $id --confirm' to rebuild."
+      ;;
+  esac
   install_d3dx9_in_prefix "$prefix"
   if [ -z "$DRY" ]; then
-    write_prefix_stamp "$prefix" "${INST_PREFIX_DRIVER_APPLIED:-$INST_DRIVER}" "true"
+    write_prefix_stamp "$prefix" "${STAMP_DRIVER_APPLIED:-$INST_DRIVER}" "true"
     write_instance
   fi
   lock_release "$(server_lock "$id")"
@@ -2301,8 +2433,12 @@ cmd_link_folder() {
   [ -z "$lex" ] || create_args+=(--launcher "$lex")
   [ -z "$dex" ] || create_args+=(--direct-client "$dex")
 
-  local out id
-  out="$(cmd_server_create "${create_args[@]}")"
+  local out id rc=0
+  out="$(cmd_server_create "${create_args[@]}")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+    exit "$rc"
+  fi
   id="$(printf '%s\n' "$out" | sed -n 's/^id=//p' | head -1)"
   [ -n "$id" ] || die "Failed to create linked server instance."
 
@@ -2336,8 +2472,12 @@ cmd_run_installer() {
     [ -n "$name" ] || die "--name is required when creating a new server instance via run-installer."
     valid_driver "$driver" || die "--driver must be 'd9mt' or 'mullion'."
     [ "$driver" != "mullion" ] || require_mullion_supported
-    local out
-    out="$(cmd_server_create --name "$name" --source installer --driver "$driver")"
+    local out rc=0
+    out="$(cmd_server_create --name "$name" --source installer --driver "$driver")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      [ -z "$out" ] || printf '%s\n' "$out"
+      exit "$rc"
+    fi
     id="$(printf '%s\n' "$out" | sed -n 's/^id=//p' | head -1)"
     [ -n "$id" ] || die "Failed to create server instance."
   else
