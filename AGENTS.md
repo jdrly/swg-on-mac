@@ -10,10 +10,9 @@ single server, and ships both **d9mt** (Direct3D 9 to Metal) and **Mullion** (Di
 Work one prepared issue at a time, within its scope and acceptance criteria, and take the next
 one only after this one meets the Definition of Done in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-The documentation is the source of truth and should answer scope and design questions:
-[`CONTEXT.md`](CONTEXT.md), the decisions in [`docs/adr/index.md`](docs/adr/index.md),
-[`docs/TEST-SERVERS.md`](docs/TEST-SERVERS.md) and the [README](README.md). Look the answer up
-there before asking or choosing an approach of your own.
+Scope and design are in [`CONTEXT.md`](CONTEXT.md), [`docs/adr/index.md`](docs/adr/index.md),
+[`docs/TEST-SERVERS.md`](docs/TEST-SERVERS.md) and the [README](README.md). Accepted ADRs are binding; where the docs are silent, use your judgement
+and say in the pull request what you chose.
 
 ## Reference repositories
 
