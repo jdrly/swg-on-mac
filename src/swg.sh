@@ -27,6 +27,7 @@
 #   SWG_ON_MAC_MACOS_VERSION=<ver>   sandbox-only macOS version override for testing
 #   SWG_ON_MAC_ENGINE_ID=<id>        sandbox-only engine ID override for testing
 #   SWG_ON_MAC_ENGINE_ARCH=<arch>    sandbox-only engine arch override for testing
+#   SWG_ON_MAC_LSREGISTER=<cmd>      sandbox-only stand-in for lsregister (a sandbox runs none otherwise)
 #   SWG_LOCK_TIMEOUT=<secs>          lock acquisition timeout in seconds (default 10)
 #
 # App progress protocol lines start with "@":
@@ -128,7 +129,20 @@ APP_LOCK="$SWG_APP_SUPPORT/.app.lock"
 ENGINES_DIR="$SWG_APP_SUPPORT/engines"
 ENGINE_DIR="$ENGINES_DIR/$ENGINE_ID"
 GAMEMODE_DIR="$SWG_APP_SUPPORT/gamemode/$ENGINE_ID"
-GAMEMODE_APP="$GAMEMODE_DIR/SWGGame.app"
+# The Dock shows this bundle's file name as the game's name. macOS keeps "no icon" for a bundle
+# identifier it once saw without one, and GAMEMODE_APP_OLD (cz.jandrly.swgonmac.game) had none, so
+# this bundle has an identifier of its own.
+GAMEMODE_APP="$GAMEMODE_DIR/Star Wars Galaxies.app"
+GAMEMODE_ID="cz.jandrly.swgonmac.swg"
+GAMEMODE_APP_OLD="$GAMEMODE_DIR/SWGGame.app"
+GAMEMODE_ICON="$RES/AppIcon.icns"   # has macOS's icon margin (scripts/check-icon-padding.py)
+# lsregister tells LaunchServices about the bundle. A sandbox's bundle must never become the
+# registered one, so a sandbox runs none, or a test's stand-in.
+if [ -n "$ROOT" ]; then
+  LSREGISTER="${SWG_ON_MAC_LSREGISTER:-}"
+else
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+fi
 SERVERS_DIR="$SWG_APP_SUPPORT/servers"
 DOWNLOADS_DIR="$SWG_CACHES/downloads"
 SHADERS_DIR="$SWG_CACHES/shaders"
@@ -717,8 +731,15 @@ engine_ready() {
   [ -x "$ENGINE_DIR/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ]
 }
 
+# False also for an older version's bundle (no icon, the old name or identifier) and for another
+# icon than this app's, so ensure_engine makes it again.
 gamemode_ready() {
-  [ -f "$GAMEMODE_APP/Contents/Info.plist" ] && [ -f "$GAMEMODE_APP/Contents/MacOS/SWGGame" ]
+  local c="$GAMEMODE_APP/Contents"
+  [ ! -e "$GAMEMODE_APP_OLD" ] && [ -f "$c/MacOS/SWGGame" ] && [ -s "$c/Resources/app.icns" ] || return 1
+  [ ! -f "$GAMEMODE_ICON" ] || cmp -s "$GAMEMODE_ICON" "$c/Resources/app.icns" || return 1
+  grep -qF '<key>CFBundleIconFile</key><string>app.icns</string>' "$c/Info.plist" 2>/dev/null &&
+    grep -qF "<key>CFBundleIdentifier</key><string>$GAMEMODE_ID</string>" "$c/Info.plist" &&
+    grep -qF '<key>GCSupportsGameMode</key><true/>' "$c/Info.plist"
 }
 
 # --- app.json state (locked, atomic, schemaVersion validated)
@@ -1152,7 +1173,7 @@ prefix_state_of() {
 
 # --- Per-server runtime generation (servers/<id>/runtime/env and d9mt.conf)
 write_server_runtime() {
-  local rdir shaders logdir gm_line hud_line dbg_line drv_block compatdb dlloverrides mcfg
+  local rdir shaders logdir hud_line dbg_line drv_block compatdb dlloverrides mcfg
   rdir="$(server_runtime "$INST_ID")"
   shaders="$(server_shaders "$INST_ID")"
   logdir="$(server_logs "$INST_ID")"
@@ -1170,13 +1191,6 @@ write_server_runtime() {
     echo "d9mt.writeOnlyDirect = False"
     echo "d9mt.memoryProfile = $INST_D9MT_VRAM"
   } | put_atomic "$rdir/d9mt.conf" 644
-
-  if [ "$INST_GAME_MODE" = "true" ]; then
-    gm_line="SWG_GAMEMODE_APP=\"$GAMEMODE_APP\"
-SWG_GAMEMODE_EXE=\"SWGGame\""
-  else
-    gm_line="#SWG_GAMEMODE_APP=\"$GAMEMODE_APP\"   (Game Mode is off in Settings)"
-  fi
 
   if [ "$INST_METAL_HUD" = "true" ]; then
     hud_line="MTL_HUD_ENABLED=1
@@ -1253,7 +1267,11 @@ D9MT_MEMORY_PROFILE=\"$INST_D9MT_VRAM\""
     echo "SWG_FPS_LIMIT=$INST_FPS_LIMIT"
     echo "SWG_VSYNC=$([ "$INST_VSYNC" = "true" ] && echo 1 || echo 0)"
     echo "SWG_NATIVE_FULLSCREEN=$([ "$INST_NATIVE_FS" = "true" ] && echo 1 || echo 0)"
-    echo "$gm_line"
+    echo "# The bundle also names the game in the Dock and Cmd+Tab, with Game Mode off too"
+    echo "SWG_GAME_MODE=$([ "$INST_GAME_MODE" = "true" ] && echo 1 || echo 0)"
+    echo "SWG_GAMEMODE_APP=\"$GAMEMODE_APP\""
+    echo "SWG_GAMEMODE_EXE=\"SWGGame\""
+    echo "SWG_GAMEMODE_ID=\"$GAMEMODE_ID\""
     echo "$hud_line"
     echo "$dbg_line"
   } | put_atomic "$rdir/env" 644
@@ -1314,6 +1332,7 @@ wine_in_prefix() {
   [ -x "$ENGINE_DIR/bin/wine" ] || die "Wine engine is not installed at $ENGINE_DIR. Run setup-engine first."
   log "+ wine (prefix=$prefix) $*"
   env -u WINELOADER -u WINESERVER -u WINEDLLOVERRIDES -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH \
+    -u SWG_APP_ICON -u SWG_APP_NAME -u SWG_APP_BUNDLE -u SWG_APP_BUNDLE_ID \
     HOME="$H" \
     WINEPREFIX="$prefix" \
     WINEDEBUG=-all \
@@ -1381,6 +1400,9 @@ fetch_verified() {
 }
 
 # --- Engine setup and Game Mode bundle assembly (ADR 0003)
+# macOS's Game Mode banner looks the bundle's icon up in LaunchServices by its identifier, so the
+# finished bundle is registered there. Without an icon to copy no bundle is made at all: macOS would
+# keep "no icon" for its identifier for good.
 assemble_gamemode() {
   local loader unix_dir new_app
   loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
@@ -1390,12 +1412,18 @@ assemble_gamemode() {
   step "Assembling Game Mode bundle for $ENGINE_ID"
   if [ -n "$DRY" ]; then
     echo "[dry-run] assemble $GAMEMODE_APP from $loader"
+    [ ! -e "$GAMEMODE_APP_OLD" ] || echo "[dry-run] remove $GAMEMODE_APP_OLD"
+    return 0
+  fi
+  if [ ! -s "$GAMEMODE_ICON" ]; then
+    warn "No Game Mode bundle: $GAMEMODE_ICON is missing."
     return 0
   fi
   mkdir -p "$GAMEMODE_DIR"
-  new_app="$GAMEMODE_DIR/.SWGGame.app.new.$$"
+  new_app="$GAMEMODE_DIR/.new.$$"
   rm -rf "$new_app"
-  mkdir -p "$new_app/Contents/MacOS"
+  mkdir -p "$new_app/Contents/MacOS" "$new_app/Contents/Resources"
+  cp "$GAMEMODE_ICON" "$new_app/Contents/Resources/app.icns"
 
   put_atomic "$new_app/Contents/Info.plist" 644 <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1403,8 +1431,10 @@ assemble_gamemode() {
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>SWGGame</string>
-	<key>CFBundleIdentifier</key><string>cz.jandrly.swgonmac.game</string>
+	<key>CFBundleIconFile</key><string>app.icns</string>
+	<key>CFBundleIdentifier</key><string>$GAMEMODE_ID</string>
 	<key>CFBundleName</key><string>Star Wars Galaxies</string>
+	<key>CFBundleDisplayName</key><string>Star Wars Galaxies</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -1428,6 +1458,26 @@ EOF
 
   rm -rf "$GAMEMODE_APP"
   mv "$new_app" "$GAMEMODE_APP"
+  if [ -x "$LSREGISTER" ]; then
+    run "$LSREGISTER" -f "$GAMEMODE_APP" >/dev/null 2>&1 || log "could not register $GAMEMODE_APP with LaunchServices"
+  fi
+  retire_old_gamemode
+}
+
+# Remove an older version's bundle and its LaunchServices entry. The links wine-wrapper.sh made to
+# its loader get the new bundle's: a server launcher that is still running starts its game through
+# them. A failure is only logged, the next launch tries again.
+retire_old_gamemode() {
+  local link
+  [ -e "$GAMEMODE_APP_OLD" ] || return 0
+  for link in "$USER_TMP"winetemp-*/wine; do
+    [ "$(readlink "$link" 2>/dev/null || true)" = "$GAMEMODE_APP_OLD/Contents/MacOS/SWGGame" ] || continue
+    run ln -sfn "$GAMEMODE_APP/Contents/MacOS/SWGGame" "$link" || log "could not update $link"
+  done
+  if [ -x "$LSREGISTER" ]; then
+    run "$LSREGISTER" -u "$GAMEMODE_APP_OLD" >/dev/null 2>&1 || log "could not unregister $GAMEMODE_APP_OLD"
+  fi
+  run rm -rf "$GAMEMODE_APP_OLD" || log "could not remove $GAMEMODE_APP_OLD"
 }
 
 apply_engine_overlays() {
@@ -1929,6 +1979,7 @@ cmd_setup_engine() {
 
 cmd_assemble_gamemode() {
   init_logfile
+  [ -n "$DRY" ] || [ -s "$GAMEMODE_ICON" ] || die "No Game Mode bundle: $GAMEMODE_ICON is missing."
   assemble_gamemode
   echo "@done Game Mode bundle assembled at $GAMEMODE_APP."
 }

@@ -3,7 +3,8 @@
 #
 # Runs all fixture test groups inside an isolated SWG_ON_MAC_ROOT, compiles and exercises
 # the C launch helpers in a temporary sandbox directory (setsid-exec everywhere; hold-launcher
-# and plutil Info.plist validation on macOS), and never touches a real install or launches
+# and plutil Info.plist validation on macOS), tests the Mac driver's app icon and name
+# (scripts/test-app-icon.sh), and never touches a real install or launches
 # a real game window.
 #
 # Usage:
@@ -62,6 +63,8 @@ if command -v "$CC_BIN" >/dev/null 2>&1; then
         grep -q "detached-ok" "$2/daemon.err"
       ' _ "$SBOX/bin/setsid-exec" "$SBOX"
   fi
+
+  check "the Mac driver's app icon and name, and their controls fail" env CC="$CC_BIN" /bin/bash "$REPO/scripts/test-app-icon.sh"
 
   if [ "$(uname -s)" = "Darwin" ]; then
     check "hold_launcher.c compiles cleanly on macOS (-Wall -Wextra -Werror)" \

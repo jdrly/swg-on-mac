@@ -16,6 +16,9 @@
 #                                     guards, PE/unix init handshake, and RAWMOUSE/THREADCPU logs
 #   winemac-native-fullscreen.patch   the NativeFullscreen option (off by default): the game's
 #                                     fullscreen window in a Space of its own, NATIVEFS logs
+#   winemac-app-icon.patch            the Dock and Cmd+Tab icon from the .icns SWG_APP_ICON names
+#                                     (the exe's own without it), and the name SWG_APP_NAME with
+#                                     the bundle SWG_APP_BUNDLE and SWG_APP_BUNDLE_ID name
 # Outputs in prebuilt/winemac/:
 #   winemac.so                     the unix side (x86_64)
 #   x86_64-windows/winemac.drv     the PE sides (the input thread is started from dllmain.c);
@@ -39,7 +42,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 OUT="$ROOT/prebuilt/winemac"
-PATCHES="winemac-physical-keys winemac-swgl-relative-mouse winemac-swgl-input-thread winemac-swtor-mouse winemac-native-fullscreen"
+PATCHES="winemac-physical-keys winemac-swgl-relative-mouse winemac-swgl-input-thread winemac-swtor-mouse winemac-native-fullscreen winemac-app-icon"
 W="${WINEMAC_WORK:-/tmp/swg-on-mac-winemac}"
 case "$W" in *" "*) echo "WINEMAC_WORK must not contain spaces (Wine's makefiles break on them)" >&2; exit 1 ;; esac
 

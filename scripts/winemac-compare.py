@@ -11,8 +11,8 @@ Stock vs patched (does the patch change only what it should?): every function by
 its code size, from the local symbols both rebuilds still have.
 Exits non-zero if the stock rebuild does not match the engine's file in exports, libraries,
 ObjC methods or options, or if the patches change anything outside the keyboard code, the
-mouse and cursor code (the mouse patches), the native fullscreen functions (by name) and
-option parsing.
+mouse and cursor code (the mouse patches), the native fullscreen functions (by name), the
+application icon and name and option parsing.
 """
 import bisect
 import re
@@ -27,7 +27,10 @@ OPTIONS = ("CursorClippingLocksWindows", "RetinaMode", "PhysicalKeyboard", "RawM
 # table's new entry and the init handshake (wow64_init), the blocks of those files, and the
 # static inline CoreGraphics helpers (one more copy where the patches use them); the native
 # fullscreen patch: its decision and helpers in cocoa_window.m (by name) and the block that
-# logs its start
+# logs its start; the app icon patch: set_app_icon and its path helper, the block of
+# macdrv_set_application_icon and the helpers for the name (it also changes the ObjC method
+# transformProcessToForeground: and imports access, dlopen, dlsym and CFString and CFURL calls:
+# methods and imports are listed below, not checked)
 ALLOWED = re.compile(r"^(_macdrv_compute_keyboard_layout|_macdrv_GetKeyNameText|_macdrv_MapVirtualKeyEx|_us_key_char"
                      r"|_setup_options|_macdrv_init|_macdrv_get_input_source_info"
                      r"|___macdrv_get_input_source_info_block_invoke"
@@ -38,7 +41,9 @@ ALLOWED = re.compile(r"^(_macdrv_compute_keyboard_layout|_macdrv_GetKeyNameText|
                      r"|_nfs_(step|qualifies|is_game_fullscreen|displays_allow|exit_reason|facts_equal|wait_until"
                      r"|reason_name|enter_failed|exit_failed|declined|taken_over|correction|displays_changed)"
                      r"|_nativefs_(log|rects_close|screen_id|screen_for_rect|wine_rect)"
-                     r"|_macdrv_nativefs_start|___macdrv_nativefs_start_block_invoke)$")
+                     r"|_macdrv_nativefs_start|___macdrv_nativefs_start_block_invoke"
+                     r"|_set_app_icon|_swg_app_icon_path|_swg_app_name|_swg_set_app_identity"
+                     r"|_macdrv_set_application_icon|___macdrv_set_application_icon_block_invoke)$")
 
 
 def run(*args):
@@ -132,11 +137,11 @@ print("patched vs stock, ObjC methods changed:", [k for k in s if s[k] != p.get(
       "| imports changed:", sorted(stock["imports"] ^ patched["imports"]))
 outside = [k for k in changed if not ALLOWED.match(k)]
 if outside:
-    problems.append(f"the patches change functions outside the keyboard and mouse code: {outside}")
+    problems.append(f"the patches change functions outside the keyboard, mouse, native fullscreen and app icon code: {outside}")
 if not sf:
     problems.append("no local symbols in the rebuilds (compare before stripping)")
 if problems:
     print("PROBLEMS:", *problems, sep="\n  ")
     sys.exit(1)
-print("OK: the stock rebuild matches the engine's file; the patches change only the keyboard, mouse and native "
-      "fullscreen code and options")
+print("OK: the stock rebuild matches the engine's file; the patches change only the keyboard, mouse, native "
+      "fullscreen and app icon code and options")

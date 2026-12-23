@@ -62,6 +62,9 @@ set -a
 . "$ENV_FILE"
 set +a
 
+# Only the game gets these, from export_app_identity
+unset SWG_APP_ICON SWG_APP_NAME SWG_APP_BUNDLE SWG_APP_BUNDLE_ID
+
 if [ -n "$ORIG_ROOT" ]; then
   export SWG_ON_MAC_ROOT="$ORIG_ROOT"
 fi
@@ -184,13 +187,17 @@ rotate_wine_log() {
   mv -f "$LOG_DIR/wine.log" "$LOG_DIR/wine.log.1"
 }
 
+game_mode_on() {
+  [ "$MODE" != "installer" ] && [ "${SWG_GAME_MODE:-1}" = "1" ] && [ -n "${SWG_GAMEMODE_APP:-}" ]
+}
+
 # Sanitized session settings line for wine.log (paths replaced with "(a path)")
 session_settings() {
   printf 'driver=%s mode=%s debug-logging=%s hud=%s game-mode=%s native-fullscreen=%s' \
     "${SWG_DRIVER:-d9mt}" "$MODE" \
     "$([ "${SWG_DEBUG_LOGGING:-0}" = "1" ] && echo on || echo off)" \
     "$([ "${MTL_HUD_ENABLED:-0}" = "1" ] && echo on || echo off)" \
-    "$([ -n "${SWG_GAMEMODE_APP:-}" ] && [ "$MODE" != "installer" ] && echo on || echo off)" \
+    "$(game_mode_on && echo on || echo off)" \
     "$([ "${SWG_NATIVE_FULLSCREEN:-0}" = "1" ] && echo on || echo off)"
   env | LC_ALL=C grep -E '^(D9MT|DXVK|MULLION|MTL)_[A-Za-z0-9_]*=' | LC_ALL=C sort | LC_ALL=C awk '{
     n = $0; sub(/=.*/, "", n); v = substr($0, length(n) + 2)
@@ -218,8 +225,7 @@ engine_loader_path() {
 }
 
 setup_gamemode() {
-  [ "$MODE" != "installer" ] || return 0
-  [ -n "${SWG_GAMEMODE_APP:-}" ] || return 0
+  game_mode_on || return 0
   [ "$(uname -s)" = "Darwin" ] || return 0
 
   local gm_exe_name="${SWG_GAMEMODE_EXE:-SWGGame}"
@@ -244,8 +250,29 @@ setup_gamemode() {
   fi
 }
 
+# The icon and name in the Dock, Cmd+Tab and the menu bar, for the app's Mac driver
+# (patches/winemac-app-icon.patch), for either driver. A server launcher gets them too: the game
+# client it starts inherits its environment. The Dock takes the name from the file name of the bundle
+# the process says it belongs to: the Game Mode bundle, also with Game Mode off (macOS decides that by
+# the program's own path, which this doesn't change). Without an icon Wine makes one from the exe's.
+export_app_identity() {
+  local bundle="${SWG_GAMEMODE_APP:-}" icon
+  [ "$MODE" != "installer" ] || return 0
+  export SWG_APP_NAME="Star Wars Galaxies"
+  if [ -n "$bundle" ] && [ -d "$bundle" ] && [ -n "${SWG_GAMEMODE_ID:-}" ]; then
+    export SWG_APP_BUNDLE="$bundle" SWG_APP_BUNDLE_ID="$SWG_GAMEMODE_ID"
+  fi
+  for icon in "$bundle/Contents/Resources/app.icns" "$RES/AppIcon.icns"; do
+    if [ -s "$icon" ] && [ -r "$icon" ]; then
+      export SWG_APP_ICON="$icon"
+      return 0
+    fi
+  done
+}
+
 start_wine_session
 setup_gamemode "$1"
+export_app_identity
 
 # Record effective Wine/driver environment (never command-line arguments)
 {
