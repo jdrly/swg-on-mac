@@ -11,7 +11,7 @@
 #
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
-#   prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
+#   game-mode-and-app-identity prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -23,7 +23,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -100,6 +100,7 @@ plant_stub_engine() {
   cat >"$ed/bin/wine" <<EOF
 #!/bin/bash
 printf 'WINE HOME=%s WINEPREFIX=%s ARGS=%s\n' "\${HOME:-}" "\${WINEPREFIX:-}" "\$*" >>"$trace"
+printf 'IDENTITY %s|%s|%s|%s|%s\n' "\${1##*[/\\\\]}" "\${SWG_APP_NAME-none}" "\${SWG_APP_ICON-none}" "\${SWG_APP_BUNDLE-none}" "\${SWG_APP_BUNDLE_ID-none}" >>"$trace"
 if [ "\${1:-}" = "wineboot" ]; then
   mkdir -p "\$WINEPREFIX/drive_c/windows/system32" "\$WINEPREFIX/dosdevices"
   [ -f "\$WINEPREFIX/user.reg" ] || printf 'WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1700000000\n' >"\$WINEPREFIX/user.reg"
@@ -117,6 +118,7 @@ EOF
   cat >"$ed/bin/wineserver" <<EOF
 #!/bin/bash
 printf 'WINESERVER HOME=%s WINEPREFIX=%s ARGS=%s\n' "\${HOME:-}" "\${WINEPREFIX:-}" "\$*" >>"$trace"
+printf 'IDENTITY wineserver|%s|%s|%s|%s\n' "\${SWG_APP_NAME-none}" "\${SWG_APP_ICON-none}" "\${SWG_APP_BUNDLE-none}" "\${SWG_APP_BUNDLE_ID-none}" >>"$trace"
 exit 0
 EOF
   chmod 755 "$ed/bin/wineserver"
@@ -384,23 +386,166 @@ fx_drivers_and_settings() {
   /bin/bash "$SWG_SH" server-remove "$id_b" --delete-game >/dev/null
 }
 
-# --- Group 5: prefix-lifecycle-and-installer
+# --- Group 5: game-mode-and-app-identity (the scripts as in the app bundle, with an icon beside them)
+# fx_gm_swg <swg.sh args>: the staged swg.sh with a stand-in lsregister that records its arguments,
+# started with leftover SWG_APP_* variables
+fx_gm_swg() {
+  SWG_ON_MAC_LSREGISTER="$ROOT/lsregister" \
+    SWG_APP_NAME=stale SWG_APP_ICON=stale SWG_APP_BUNDLE=stale SWG_APP_BUNDLE_ID=stale \
+    /bin/bash "$ROOT/res/swg.sh" "$@"
+}
+fx_gm_ready() { grep -qx "gamemode_ready=$1" <<<"$(fx_gm_swg status)"; }
+fx_gm_registrations() { grep -c '^-f' "$ROOT/lsregister.log" 2>/dev/null || true; }
+# fx_gm_edit_plist <sed script>
+fx_gm_edit_plist() {
+  sed "$1" "$FX_GM/Contents/Info.plist" >"$ROOT/plist"
+  ! cmp -s "$ROOT/plist" "$FX_GM/Contents/Info.plist" || { echo "fixture edit '$1' changed nothing" >&2; return 1; }
+  cp "$ROOT/plist" "$FX_GM/Contents/Info.plist"
+}
+fx_gm_break() {
+  case "$1" in
+    "missing app.icns") rm "$FX_GM/Contents/Resources/app.icns" ;;
+    "another app.icns") echo "another icon" >"$FX_GM/Contents/Resources/app.icns" ;;
+    "missing CFBundleIconFile") fx_gm_edit_plist '/CFBundleIconFile/d' ;;
+    "missing GCSupportsGameMode") fx_gm_edit_plist '/GCSupportsGameMode/d' ;;
+    "old CFBundleIdentifier") fx_gm_edit_plist 's/cz\.jandrly\.swgonmac\.swg/cz.jandrly.swgonmac.game/' ;;
+    "leftover SWGGame.app") fx_gm_plant_old ;;
+  esac
+}
+# The bundle as versions before this one made it: another name and identifier, no icon
+fx_gm_plant_old() {
+  mkdir -p "$FX_GM_OLD/Contents/MacOS"
+  echo '<key>CFBundleIdentifier</key><string>cz.jandrly.swgonmac.game</string>' >"$FX_GM_OLD/Contents/Info.plist"
+  echo loader >"$FX_GM_OLD/Contents/MacOS/SWGGame"
+}
+# fx_gm_identity <program>: the SWG_APP_* the last Wine start of that program got
+fx_gm_identity() { sed -n "s/^IDENTITY $1|//p" "$ROOT/stub-wine-trace.log" | tail -n 1; }
+
+fx_game_mode_and_app_identity() {
+  plant_stub_engine
+  plant_stub_d3dx9
+  local eid="cx-26.3.0-8-x86_64" res="$ROOT/res" trace="$ROOT/stub-wine-trace.log" links="$SWG_ON_MAC_ROOT/usertmp"
+  local name="Star Wars Galaxies" bid="cz.jandrly.swgonmac.swg" out n id what driver gm want
+  FX_GM="$APP_SUP/gamemode/$eid/Star Wars Galaxies.app"
+  FX_GM_OLD="$APP_SUP/gamemode/$eid/SWGGame.app"
+  mkdir -p "$res"
+  cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
+  printf '#!/bin/bash\necho "$*" >>%q\n' "$ROOT/lsregister.log" >"$ROOT/lsregister"
+  chmod 755 "$ROOT/lsregister"
+
+  # The icon margin check CI runs on the app's icon: macOS's own margin passes, a full canvas fails
+  python3 -I - "$ROOT/margin.icns" "$ROOT/full.icns" <<'PY'
+import struct, sys, zlib
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+for path, margin in zip(sys.argv[1:], (12, 0)):
+    n = 128
+    inside = range(margin, n - margin)
+    rows = b"".join(b"\0" + b"".join(b"\1\2\3" + (b"\xff" if x in inside and y in inside else b"\0") for x in range(n)) for y in range(n))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(b"icns" + struct.pack(">I", len(png) + 16) + b"ic07" + struct.pack(">I", len(png) + 8) + png)
+PY
+  check "check-icon-padding: an icon with macOS's margin passes" python3 -I "$REPO/scripts/check-icon-padding.py" "$ROOT/margin.icns"
+  check_fail "check-icon-padding: a full-bleed icon fails" python3 -I "$REPO/scripts/check-icon-padding.py" "$ROOT/full.icns"
+
+  # Without an icon to give it there must be no bundle: macOS would remember its identifier without one
+  check_fail "assemble-gamemode without an icon fails" fx_gm_swg assemble-gamemode
+  id="$(fx_gm_swg server-create --name "Identity" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
+  fx_gm_swg launch "$id" >/dev/null
+  check "no icon: no bundle, nothing registered" test ! -e "$FX_GM" -a ! -e "$ROOT/lsregister.log"
+  check "no icon: the game gets its name only" test "$(fx_gm_identity Launcher.exe)" = "$name|none|none|none"
+  echo "the app's icon" >"$res/AppIcon.icns"
+  fx_gm_swg launch "$id" >/dev/null
+  rm "$FX_GM/Contents/Resources/app.icns"
+  /bin/bash "$res/wine-wrapper.sh" --env "$APP_SUP/servers/$id/runtime/env" --mode game -- 'S:\Client.exe'
+  check "a bundle without an icon: the app's own" test "$(fx_gm_identity Client.exe)" = "$name|$res/AppIcon.icns|$FX_GM|$bid"
+  rm -rf "$FX_GM" "$ROOT/lsregister.log"
+
+  # Upgrade from the old bundle, with a link wine-wrapper.sh made to its loader
+  fx_gm_plant_old
+  mkdir -p "$links/winetemp-1-2-3-4" "$links/winetemp-5-6-7-8"
+  ln -s "$FX_GM_OLD/Contents/MacOS/SWGGame" "$links/winetemp-1-2-3-4/wine"
+  ln -s "/elsewhere/wine" "$links/winetemp-5-6-7-8/wine"
+  check "old bundle: gamemode_ready=no" fx_gm_ready no
+  out="$(SWG_ON_MAC_DRY_RUN=1 fx_gm_swg setup-engine)"
+  check "dry run names both bundles" grep -qF "[dry-run] remove $FX_GM_OLD" <<<"$out"
+  check "dry run changes and registers nothing" test -e "$FX_GM_OLD" -a ! -e "$FX_GM" -a ! -e "$ROOT/lsregister.log"
+  fx_gm_swg setup-engine >/dev/null
+  check "setup-engine makes Star Wars Galaxies.app and removes SWGGame.app" test -d "$FX_GM" -a ! -e "$FX_GM_OLD"
+  check "it registers the new bundle, then unregisters the old one" \
+    test "$(cat "$ROOT/lsregister.log")" = "-f $FX_GM
+-u $FX_GM_OLD"
+  check "links to the old loader lead to the new one" test "$(readlink "$links/winetemp-1-2-3-4/wine")" = "$FX_GM/Contents/MacOS/SWGGame"
+  check "other links stay" test "$(readlink "$links/winetemp-5-6-7-8/wine")" = "/elsewhere/wine"
+  check "nothing else is left beside the bundle" test "$(ls -A "$APP_SUP/gamemode/$eid")" = "Star Wars Galaxies.app"
+
+  # Contents
+  check "bundle has the app's icon" cmp -s "$res/AppIcon.icns" "$FX_GM/Contents/Resources/app.icns"
+  for want in \
+    '<key>CFBundleIconFile</key><string>app.icns</string>' \
+    "<key>CFBundleIdentifier</key><string>$bid</string>" \
+    "<key>CFBundleName</key><string>$name</string>" \
+    "<key>CFBundleDisplayName</key><string>$name</string>" \
+    '<key>LSSupportsGameMode</key><true/>' \
+    '<key>GCSupportsGameMode</key><true/>'; do
+    check "Info.plist has $want" grep -qF "$want" "$FX_GM/Contents/Info.plist"
+  done
+  if command -v plutil >/dev/null 2>&1; then
+    check "Game Mode Info.plist passes plutil -lint" plutil -lint -s "$FX_GM/Contents/Info.plist"
+  fi
+  check "Game Mode loader matches engine loader" cmp -s "$APP_SUP/engines/$eid/lib/wine/x86_64-unix/wine" "$FX_GM/Contents/MacOS/SWGGame"
+  check "Game Mode ntdll.so symlink present" test -L "$FX_GM/Contents/MacOS/ntdll.so"
+  check "Game Mode ntdll.so symlink resolves to existing engine file" test -e "$FX_GM/Contents/MacOS/ntdll.so"
+
+  # Staleness: each fault is seen and repaired; a good bundle is left alone
+  check "good bundle: gamemode_ready=yes" fx_gm_ready yes
+  n="$(fx_gm_registrations)"
+  fx_gm_swg setup-engine >/dev/null
+  check "a good bundle isn't made again" test "$(fx_gm_registrations)" = "$n"
+  for what in "missing app.icns" "another app.icns" "missing CFBundleIconFile" "missing GCSupportsGameMode" \
+    "old CFBundleIdentifier" "leftover SWGGame.app"; do
+    fx_gm_break "$what"
+    check "$what: gamemode_ready=no" fx_gm_ready no
+    fx_gm_swg setup-engine >/dev/null
+    check "$what: repaired" fx_gm_ready yes
+  done
+  check "each repair registers the bundle once" test "$(fx_gm_registrations)" = "$((n + 6))"
+
+  # Without the stand-in a sandbox runs no lsregister at all
+  : >"$LOGS/app.log"
+  fx_gm_break "leftover SWGGame.app"
+  /bin/bash "$res/swg.sh" assemble-gamemode >/dev/null
+  check "sandbox: assembled without lsregister" bash -c "[ -d \"$FX_GM\" ] && [ ! -e \"$FX_GM_OLD\" ] && grep -q '^+ rm ' \"$LOGS/app.log\" && ! grep -q lsregister \"$LOGS/app.log\""
+
+  # The wrapper: the game's identity with Game Mode on and off, with both drivers, for the game only
+  want="$name|$FX_GM/Contents/Resources/app.icns|$FX_GM|$bid"
+  for driver in d9mt mullion; do
+    fx_gm_swg server-set "$id" driver "$driver" >/dev/null
+    for gm in true false; do
+      fx_gm_swg server-set "$id" game.gameMode "$gm" >/dev/null
+      : >"$trace"
+      fx_gm_swg launch "$id" >/dev/null
+      check "$driver, gameMode=$gm: the game gets the bundle's name and icon" test "$(fx_gm_identity Launcher.exe)" = "$want"
+      check "$driver, gameMode=$gm: the Wine session doesn't" test "$(fx_gm_identity wineserver)" = "none|none|none|none"
+      check "$driver, gameMode=$gm: wine.log says so" grep -q " game-mode=$([ "$gm" = true ] && echo on || echo off) " "$LOGS/servers/$id/wine.log"
+    done
+  done
+  printf 'MZ' >"$ROOT/Setup.exe"
+  : >"$trace"
+  fx_gm_swg reset-prefix "$id" --confirm >/dev/null
+  fx_gm_swg run-installer --id "$id" --installer "$ROOT/Setup.exe" >/dev/null
+  check "wineboot gets none" test "$(fx_gm_identity wineboot)" = "none|none|none|none"
+  check "an installer gets none" test "$(fx_gm_identity Setup.exe)" = "none|none|none|none"
+
+  fx_gm_swg server-remove "$id" --delete-game >/dev/null
+}
+
+# --- Group 6: prefix-lifecycle-and-installer
 fx_prefix_lifecycle_and_installer() {
   plant_stub_engine
   plant_stub_d3dx9
   : >"$ROOT/stub-wine-trace.log"
-
-  # Game Mode bundle assembly
-  /bin/bash "$SWG_SH" assemble-gamemode >/dev/null
-  local gm="$APP_SUP/gamemode/cx-26.3.0-8-x86_64/SWGGame.app"
-  check "Game Mode bundle Info.plist created" test -f "$gm/Contents/Info.plist"
-  check "Game Mode Info.plist declares LSSupportsGameMode" grep -q '<key>LSSupportsGameMode</key><true/>' "$gm/Contents/Info.plist"
-  if command -v plutil >/dev/null 2>&1; then
-    check "Game Mode Info.plist passes plutil -lint" plutil -lint -s "$gm/Contents/Info.plist"
-  fi
-  check "Game Mode loader matches engine loader" cmp -s "$APP_SUP/engines/cx-26.3.0-8-x86_64/lib/wine/x86_64-unix/wine" "$gm/Contents/MacOS/SWGGame"
-  check "Game Mode ntdll.so symlink present" test -L "$gm/Contents/MacOS/ntdll.so"
-  check "Game Mode ntdll.so symlink resolves to existing engine file" test -e "$gm/Contents/MacOS/ntdll.so"
 
   # Create server & prepare prefix
   local out id prefix
@@ -525,7 +670,7 @@ fx_prefix_lifecycle_and_installer() {
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 6: collect-logs-redaction
+# --- Group 7: collect-logs-redaction
 fx_collect_logs_redaction() {
   local id zip_path unzip_dir
   id="$(/bin/bash "$SWG_SH" server-create --name "SWG Redact Test" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
@@ -615,7 +760,7 @@ EOF
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 7: driver-pins (check-d9mt-pin.sh and check-mullion-pin.sh on planted trees)
+# --- Group 8: driver-pins (check-d9mt-pin.sh and check-mullion-pin.sh on planted trees)
 fx_pin_run() {
   local script=$1 d=$2
   shift 2
@@ -846,7 +991,7 @@ GH
   check "mullion-pin: repo src/swg.sh MULLION_* lines agree" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -Eqx '\[Mullion pin\] pin [0-9a-f]{40}' \"$md/out.txt\""
 }
 
-# --- Group 8: protocol-and-self
+# --- Group 9: protocol-and-self
 fx_protocol_and_self() {
   local out
   out="$(/bin/bash "$SWG_SH" unknown-command 2>&1 || true)"
@@ -863,6 +1008,7 @@ for g in $FX_GROUPS; do
     instance-crud) fx_instance_crud ;;
     link-existing-folder) fx_link_existing_folder ;;
     drivers-and-settings) fx_drivers_and_settings ;;
+    game-mode-and-app-identity) fx_game_mode_and_app_identity ;;
     prefix-lifecycle-and-installer) fx_prefix_lifecycle_and_installer ;;
     collect-logs-redaction) fx_collect_logs_redaction ;;
     driver-pins) fx_driver_pins ;;

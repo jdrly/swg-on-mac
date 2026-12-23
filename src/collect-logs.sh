@@ -334,7 +334,7 @@ fi
   if [ -d "$GAMEMODE_BASE" ]; then
     for gd in "$GAMEMODE_BASE"/*; do
       [ -d "$gd" ] || continue
-      echo "  ${gd##*/}: $([ -f "$gd/SWGGame.app/Contents/.source" ] && echo assembled || echo missing)"
+      echo "  ${gd##*/}: $([ -f "$gd/Star Wars Galaxies.app/Contents/.source" ] && echo assembled || echo missing)"
     done
   else
     echo "  none"

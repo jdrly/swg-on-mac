@@ -39,8 +39,8 @@ architecture of [SWTOR on Mac](https://github.com/jdrly/swtor-on-mac):
   ([ADR 0002](docs/adr/0002-d9mt-and-mullion-graphics-drivers.md)).
 - **SWG compatibility baseline from SWGL on Mac:** Wine engine and prefix management, Microsoft
   `d3dx9_31.dll` handling for DirectX 9 shader compilation, patched Wine Mac driver (`GCMouse`
-  raw mouse-look, physical keyboard option, native fullscreen), macOS Game Mode bundle and
-  redacted Collect Logs.
+  raw mouse-look, physical keyboard option, native fullscreen, the game's icon and name in the Dock
+  and Cmd+Tab), macOS Game Mode bundle and redacted Collect Logs.
 
 ## Initial test servers
 

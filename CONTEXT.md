@@ -98,8 +98,10 @@ to compile HLSL shaders that Wine's builtin rejects. Downloaded on demand from M
 winetricks mirror at runtime rather than redistributed in the app, as in SWGL on Mac.
 
 **Game Mode bundle**
-A minimal `.app` bundle with `LSSupportsGameMode` assembled at run time around the engine loader so
-macOS activates Game Mode for the game client (inherited from SWGL on Mac and SWTOR on Mac).
+`Star Wars Galaxies.app`, a minimal bundle with `LSSupportsGameMode` assembled at run time around the
+engine loader so macOS activates Game Mode for the game client (inherited from SWGL on Mac and SWTOR
+on Mac). It carries SWG on Mac's icon for the Game Mode banner, and the patched Wine Mac driver shows
+the game under its name and icon in the Dock and Cmd+Tab, with Game Mode off too.
 
 **Raw mouse-look**
 While the game hides the pointer to turn the camera, the patched Wine Mac driver delivers mouse

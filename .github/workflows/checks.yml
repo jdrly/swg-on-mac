@@ -171,6 +171,10 @@ jobs:
           done < <(find "$app" -type f -print0)
           exit "$bad"
 
+      # The game shows this icon in the Dock and Cmd+Tab, where macOS adds no margin of its own
+      - name: The icon has macOS's margin
+        run: python3 -I scripts/check-icon-padding.py "dist/SWG on Mac.app/Contents/Resources/AppIcon.icns"
+
       - name: Smoke test packaged app and backend in empty sandbox
         run: |
           out="$(SWG_ON_MAC_ROOT="$RUNNER_TEMP/sandbox" "dist/SWG on Mac.app/Contents/Resources/swg.sh" status)"
