@@ -60,7 +60,8 @@ Standard macOS roots under `$HOME`:
 ├── .app.lock/                        # Atomic lock directory serializing writes to app.json
 ├── engines/
 │   └── <engine-id>/                  # Shared unpacked & patched Wine engine (e.g. cx-26.3.0-8-x86_64)
-│       └── .engine-stamp             # Engine archive & patch verification marker
+│       ├── .engine-stamp             # Engine archive & patch verification marker
+│       └── .overlay-stamp            # SHA-256 of each bundled file applied over the engine
 ├── gamemode/
 │   └── <engine-id>/                  # Assembled Game Mode .app bundle around that engine's loader
 └── servers/
@@ -96,7 +97,10 @@ caches to `$SWG_CACHES/shaders/<id>/` using verified driver environment variable
 
 - `d9mt`: `D9MT_AIR_CACHE="$SWG_CACHES/shaders/<id>/d9mt/air-cache.sqlite3"`,
   `D9MT_PSO_ARCHIVE_DIR="$SWG_CACHES/shaders/<id>/d9mt/pso"`, and
-  `D9MT_STATE_CACHE="$SWG_CACHES/shaders/<id>/d9mt/state"`.
+  `D9MT_STATE_CACHE="$SWG_CACHES/shaders/<id>/d9mt/state"`. `src/wine-wrapper.sh` adds
+  `D9MT_STATE_CACHE_MAX=2048` and, if the file exists, `D9MT_STATE_CACHE_SEED` with the read-only
+  `servers/<id>/d9mt/SwgClient_r.exe.d9mtstate` or else the app's
+  `Resources/d9mt/SwgClient_r.exe.d9mtstate`; values from the caller's environment win.
 - `Mullion`: `MULLION_SHADER_CACHE_PATH="$SWG_CACHES/shaders/<id>/mullion"`.
 
 **Sandbox override root (`SWG_ON_MAC_ROOT`):** When `SWG_ON_MAC_ROOT` is set (required to be an

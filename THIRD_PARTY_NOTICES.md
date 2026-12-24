@@ -17,8 +17,8 @@ existing game folder directly from their chosen community server.
 
 | Component | Where in the app | License | License text in the app |
 |---|---|---|---|
-| **d9mt** `036d0c2`, <https://github.com/jdrly/d9mt> (Jan Drlý's fork of neo773's [d9mt-v2](https://github.com/neo773/d9mt-v2), with code from DXVK; 32-bit and 64-bit Direct3D 9 drivers for SWG clients) | `Contents/Resources/d9mt/d3d9.dll`, `d3d9-x64.dll` | zlib/libpng | `Resources/Licenses/d9mt/LICENSE` |
-| **d9mt's winemetal bridge** (derived from [DXMT](https://github.com/3Shain/dxmt)'s `src/winemetal`; includes Wine's `unixlib.h`) | `Contents/Resources/d9mt/winemetal.so`, `winemetal32.dll`, `winemetal64.dll` | LGPL-2.1-or-later. Complete source: [`bridge/` at d9mt `036d0c2`](https://github.com/jdrly/d9mt/tree/036d0c2b52de66f15b0c42a45fb19dd1e164850e/bridge) | `Resources/Licenses/d9mt/bridge/LICENSE`, `COPYING.LIB` |
+| **d9mt** `bb1072f`, <https://github.com/jdrly/d9mt> (Jan Drlý's fork of neo773's [d9mt-v2](https://github.com/neo773/d9mt-v2), with code from DXVK; 32-bit and 64-bit Direct3D 9 drivers for SWG clients) | `Contents/Resources/d9mt/d3d9.dll`, `d3d9-x64.dll` | zlib/libpng | `Resources/Licenses/d9mt/LICENSE` |
+| **d9mt's winemetal bridge** (derived from [DXMT](https://github.com/3Shain/dxmt)'s `src/winemetal`; includes Wine's `unixlib.h`) | `Contents/Resources/d9mt/winemetal.so`, `winemetal32.dll`, `winemetal64.dll` | LGPL-2.1-or-later. Complete source: [`bridge/` at d9mt `bb1072f`](https://github.com/jdrly/d9mt/tree/bb1072f1ecef9f9f9b6543d3c48afadeb8f2c493/bridge) | `Resources/Licenses/d9mt/bridge/LICENSE`, `COPYING.LIB` |
 | Inside d9mt's binaries: DXVK (zlib/libpng), dxbc-spirv (MIT), LLVM 15.0.7 (Apache-2.0 WITH LLVM-exception, with its regex and ConvertUTF notices), mingw-w64 runtime and winpthreads (ZPL-2.1 / MIT-style / BSD) | as above | see d9mt's notices | `Resources/Licenses/d9mt/THIRD_PARTY_NOTICES.md`, `Resources/Licenses/d9mt/LICENSES/` |
 | **Mullion** `6ef43e2` (Direct3D 10, 11 and 12 to Metal), [jdrly/mullion `6ef43e2`](https://github.com/jdrly/mullion/tree/6ef43e235112917c637085a277b782d1332f848b) (fork of [dttdrv/mullion](https://github.com/dttdrv/mullion), built on [DXMT](https://github.com/3Shain/dxmt), with LLVM and llvm-mingw's MinGW-w64 runtime; built by the fork's x86_64 workflow, `mullion-swtor-6ef43e235112917c637085a277b782d1332f848b.tar.xz` in [jdrly/mullion `swtor-builds`](https://github.com/jdrly/mullion/releases/tag/swtor-builds)) | `Contents/Resources/mullion/x86_64-windows/*.dll`, `mullion/x86_64-unix/winemetal.so`, `mullion/VERSION` | LGPL-2.1-or-later (DXMT's code from releases up to v0.80 also MIT; LLVM Apache-2.0 WITH LLVM-exception; MinGW-w64 runtime ZPL-2.1 and parts marked public domain, BSD or LGPL). Complete source: [jdrly/mullion `6ef43e2`](https://github.com/jdrly/mullion/tree/6ef43e235112917c637085a277b782d1332f848b) with its submodules | `Resources/Licenses/mullion/LICENSE`, `LICENSE-LLVM.txt`, `SOURCE`, `licenses/` (with `licenses/mingw-w64/`) |
 | **Sparkle** 2.10.0, <https://sparkle-project.org> (app updates; with bsdiff, sais, and other notices) | `Contents/Frameworks/Sparkle.framework` | MIT | `Resources/Licenses/sparkle/LICENSE` |
@@ -50,6 +50,8 @@ overlays: d9mt's winemetal bridge (`winemetal.so`, `winemetal32.dll`, `winemetal
 into `lib/wine/dxgi/dxmt/` (isolated from d9mt's bridge), and the patched `ntdll.so`, `winemac.so`,
 and `winemac.drv` files. For each DirectX 9 server instance, `src/swg.sh` installs d9mt's
 `d3d9.dll` / `d3d9-x64.dll` and Microsoft's `d3dx9_31.dll` into that server's isolated prefix.
+It records the applied overlays in the engine's `.overlay-stamp` and applies them again when an app
+update bundles different ones.
 
 ## Trademarks
 
