@@ -243,11 +243,17 @@ setup_gamemode() {
 
   local gm_exe_name="${SWG_GAMEMODE_EXE:-SWGGame}"
   local gm_exe="$SWG_GAMEMODE_APP/Contents/MacOS/$gm_exe_name"
+  local ntdll="$SWG_GAMEMODE_APP/Contents/MacOS/ntdll.so"
   local loader gm_m gm_dir user_tmp prog_base
 
   loader="$(engine_loader_path)"
   if [ -z "$loader" ] || ! cmp -s "$loader" "$gm_exe" 2>/dev/null; then
     { date '+%Y-%m-%d %H:%M:%S'; echo "game mode skipped: $gm_exe missing or differs from ${loader:-<none>}"; } >>"$LOG_DIR/gamemode.log"
+    return 0
+  fi
+  # A link from an earlier start may stay: Wine uses it only while WINEDLLPATH is set
+  if [ ! -L "$ntdll" ] || [ ! -f "$ntdll" ] || [ ! -r "$ntdll" ]; then
+    { date '+%Y-%m-%d %H:%M:%S'; echo "game mode skipped: $ntdll is missing or leads to no readable file"; } >>"$LOG_DIR/gamemode.log"
     return 0
   fi
 

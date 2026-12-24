@@ -411,6 +411,12 @@ fx_gm_break() {
     "missing GCSupportsGameMode") fx_gm_edit_plist '/GCSupportsGameMode/d' ;;
     "old CFBundleIdentifier") fx_gm_edit_plist 's/cz\.jandrly\.swgonmac\.swg/cz.jandrly.swgonmac.game/' ;;
     "leftover SWGGame.app") fx_gm_plant_old ;;
+    "another loader") echo "another loader" >"$FX_GM/Contents/MacOS/SWGGame" ;;
+    "missing ntdll.so link") rm "$FX_GM/Contents/MacOS/ntdll.so" ;;
+    "a file for the ntdll.so link") rm "$FX_GM/Contents/MacOS/ntdll.so"; echo ntdll >"$FX_GM/Contents/MacOS/ntdll.so" ;;
+    # Leads to a readable file, but not by the expected path
+    "wrong ntdll.so link") ln -sfn "$FX_GM_NTDLL" "$FX_GM/Contents/MacOS/ntdll.so" ;;
+    "dangling ntdll.so link") ln -sfn "../../../../../engines/gone/ntdll.so" "$FX_GM/Contents/MacOS/ntdll.so" ;;
   esac
 }
 # The bundle as versions before this one made it: another name and identifier, no icon
@@ -422,6 +428,29 @@ fx_gm_plant_old() {
 # fx_gm_identity <program>: the SWG_APP_* the last Wine start of that program got
 fx_gm_identity() { sed -n "s/^IDENTITY $1|//p" "$ROOT/stub-wine-trace.log" | tail -n 1; }
 
+# fx_gm_wrapper <server id>: wine-wrapper.sh starts Client.exe as on macOS (elsewhere with stand-ins
+# for uname and stat -f), with the server's Game Mode bundle
+fx_gm_wrapper() {
+  local path="$PATH"
+  if [ "$(uname -s)" != "Darwin" ]; then
+    mkdir -p "$ROOT/mac-bin"
+    printf '#!/bin/bash\necho Darwin\n' >"$ROOT/mac-bin/uname"
+    printf '#!/bin/bash\ncase "$2" in %%Fm) echo 7.000000008 ;; *) echo 1-2 ;; esac\n' >"$ROOT/mac-bin/stat"
+    chmod 755 "$ROOT/mac-bin/uname" "$ROOT/mac-bin/stat"
+    path="$ROOT/mac-bin:$PATH"
+  fi
+  rm -f "$LOGS/servers/$1/gamemode.log" "$LOGS/servers/$1/effective-env.txt"
+  : >"$ROOT/stub-wine-trace.log"
+  PATH="$path" /bin/bash "$ROOT/res/wine-wrapper.sh" --env "$APP_SUP/servers/$1/runtime/env" --mode game -- 'S:\Client.exe'
+}
+# Wine starts programs from the bundle only while WINEDLLPATH is set
+fx_gm_routed() { grep -q '^WINEDLLPATH=' "$LOGS/servers/$1/effective-env.txt" && grep -q '^game mode: ' "$LOGS/servers/$1/gamemode.log"; }
+fx_gm_fell_back() {
+  ! grep -q '^WINEDLLPATH=' "$LOGS/servers/$1/effective-env.txt" &&
+    grep -q '^game mode skipped: .*ntdll\.so' "$LOGS/servers/$1/gamemode.log" &&
+    grep -q '^IDENTITY Client.exe|' "$ROOT/stub-wine-trace.log"
+}
+
 fx_game_mode_and_app_identity() {
   plant_stub_engine
   plant_stub_d3dx9
@@ -429,6 +458,7 @@ fx_game_mode_and_app_identity() {
   local name="Star Wars Galaxies" bid="cz.jandrly.swgonmac.swg" out n id what driver gm want
   FX_GM="$APP_SUP/gamemode/$eid/Star Wars Galaxies.app"
   FX_GM_OLD="$APP_SUP/gamemode/$eid/SWGGame.app"
+  FX_GM_NTDLL="$APP_SUP/engines/$eid/lib/wine/x86_64-unix/ntdll.so"
   mkdir -p "$res"
   cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
   printf '#!/bin/bash\necho "$*" >>%q\n' "$ROOT/lsregister.log" >"$ROOT/lsregister"
@@ -503,15 +533,39 @@ PY
   check "good bundle: gamemode_ready=yes" fx_gm_ready yes
   n="$(fx_gm_registrations)"
   fx_gm_swg setup-engine >/dev/null
+  fx_gm_swg assemble-gamemode >/dev/null
   check "a good bundle isn't made again" test "$(fx_gm_registrations)" = "$n"
   for what in "missing app.icns" "another app.icns" "missing CFBundleIconFile" "missing GCSupportsGameMode" \
-    "old CFBundleIdentifier" "leftover SWGGame.app"; do
+    "old CFBundleIdentifier" "leftover SWGGame.app" "another loader" "missing ntdll.so link" \
+    "a file for the ntdll.so link" "wrong ntdll.so link" "dangling ntdll.so link"; do
     fx_gm_break "$what"
     check "$what: gamemode_ready=no" fx_gm_ready no
     fx_gm_swg setup-engine >/dev/null
     check "$what: repaired" fx_gm_ready yes
   done
-  check "each repair registers the bundle once" test "$(fx_gm_registrations)" = "$((n + 6))"
+  check "each repair registers the bundle once" test "$(fx_gm_registrations)" = "$((n + 11))"
+
+  # An engine without ntdll.so: the bundle stays as it is, and no other takes its place
+  n="$(fx_gm_registrations)"
+  mv "$FX_GM_NTDLL" "$ROOT/ntdll.so"
+  touch "$FX_GM/kept"
+  check "engine without ntdll.so: gamemode_ready=no" fx_gm_ready no
+  check "engine without ntdll.so: setup-engine warns and goes on" grep -q 'No new Game Mode bundle: .*/ntdll\.so' <<<"$(fx_gm_swg setup-engine 2>&1)"
+  check_fail "engine without ntdll.so: assemble-gamemode fails" fx_gm_swg assemble-gamemode
+  check "engine without ntdll.so: the bundle isn't replaced or registered" test -e "$FX_GM/kept" -a "$(fx_gm_registrations)" = "$n"
+  check "engine without ntdll.so: nothing is left beside the bundle" test "$(ls -A "$APP_SUP/gamemode/$eid")" = "Star Wars Galaxies.app"
+  mv "$ROOT/ntdll.so" "$FX_GM_NTDLL"
+  rm "$FX_GM/kept"
+
+  # The wrapper takes the bundle only with an ntdll.so for its loader, also after a start that did
+  fx_gm_wrapper "$id"
+  check "wrapper: a good bundle runs the game" fx_gm_routed "$id"
+  for what in "missing ntdll.so link" "dangling ntdll.so link"; do
+    fx_gm_break "$what"
+    fx_gm_wrapper "$id"
+    check "wrapper, $what: the engine's loader runs the game" fx_gm_fell_back "$id"
+    fx_gm_swg setup-engine >/dev/null
+  done
 
   # Without the stand-in a sandbox runs no lsregister at all
   : >"$LOGS/app.log"
