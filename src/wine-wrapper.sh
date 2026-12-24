@@ -14,6 +14,7 @@ RES="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${SWG_ENV_FILE:-}"
 MODE="launcher"
 WORK_DIR=""
+STATE_CACHE_SEED_FILE="SwgClient_r.exe.d9mtstate"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -130,6 +131,18 @@ case "${SWG_DRIVER:-d9mt}" in
     [ -z "${D9MT_AIR_CACHE:-}" ] || mkdir -p "${D9MT_AIR_CACHE%/*}"
     [ -z "${D9MT_PSO_ARCHIVE_DIR:-}" ] || mkdir -p "$D9MT_PSO_ARCHIVE_DIR"
     [ -z "${D9MT_STATE_CACHE:-}" ] || mkdir -p "$D9MT_STATE_CACHE"
+    # SWG uses more pipelines across planets and settings than d9mt keeps by default (1024)
+    export D9MT_STATE_CACHE_MAX="${D9MT_STATE_CACHE_MAX:-2048}"
+    # A read-only list of pipelines to start from: the server's own, else the app's. None is shipped
+    # yet, and a d9mt that doesn't know the variable ignores it. Set but empty turns it off.
+    if [ -z "${D9MT_STATE_CACHE_SEED+set}" ]; then
+      for seed in "${SWG_PREFIX%/*}/d9mt/$STATE_CACHE_SEED_FILE" "$RES/d9mt/$STATE_CACHE_SEED_FILE"; do
+        if [ -f "$seed" ] && [ -r "$seed" ]; then
+          export D9MT_STATE_CACHE_SEED="$seed"
+          break
+        fi
+      done
+    fi
     case "${SWG_FPS_LIMIT:-0}" in
       0|off|"") unset D9MT_FPS_CAP ;;
       *) export D9MT_FPS_CAP="$SWG_FPS_LIMIT" ;;

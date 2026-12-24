@@ -11,7 +11,7 @@
 #
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
-#   game-mode-and-app-identity prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
+#   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -23,7 +23,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -80,6 +80,7 @@ export SWG_ON_MAC_ROOT="$ROOT/root"
 export PATH="$ROOT/stand-ins:$PATH"
 export SWG_ON_MAC_MACOS_VERSION="26.4"
 unset SWG_ON_MAC_DRY_RUN SWG_ON_MAC_ENGINE_ID SWG_ON_MAC_ENGINE_ARCH SWG_ON_MAC_D3DX9_SHA256 SWG_ON_MAC_LSREGISTER
+unset D9MT_STATE_CACHE D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_SEED
 
 APP_SUP="$SWG_ON_MAC_ROOT/home/Library/Application Support/SWG on Mac"
 CACHES="$SWG_ON_MAC_ROOT/home/Library/Caches/SWG on Mac"
@@ -541,7 +542,135 @@ PY
   fx_gm_swg server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 6: prefix-lifecycle-and-installer
+# --- Group 6: engine-overlays (the scripts as in an app bundle, with stand-ins for its Wine and driver files)
+fx_ov_swg() { /bin/bash "$ROOT/ov-res/swg.sh" "$@"; }
+# fx_ov_inode <file>...: a file replaced by rename has another one
+fx_ov_inode() { ls -i "$@" | awk '{ print $1 }'; }
+fx_ov_same() { cmp -s "$ROOT/ov-res/$1" "$2"; }
+
+fx_engine_overlays() {
+  # An engine of its own, unpacked by a version that wrote no .overlay-stamp
+  local eid="overlay-test" res="$ROOT/ov-res" ed="$APP_SUP/engines/overlay-test" id prefix out f before
+  local all="d9mt/winemetal.so d9mt/winemetal64.dll d9mt/winemetal32.dll d9mt/d3d9.dll d9mt/d3d9-x64.dll
+    wine/ntdll.so wine/winemac.so wine/x86_64-windows/winemac.drv wine/i386-windows/winemac.drv
+    mullion/x86_64-unix/winemetal.so mullion/x86_64-windows/d3d12.dll"
+  local -x SWG_ON_MAC_ENGINE_ID="$eid"
+  plant_stub_engine "$eid"
+  plant_stub_d3dx9
+  local ux="$ed/lib/wine/x86_64-unix" p64="$ed/lib/wine/x86_64-windows" p32="$ed/lib/wine/i386-windows"
+  local dxmt="$ed/lib/wine/dxgi/dxmt" stamp="$ed/.overlay-stamp"
+  mkdir -p "$p64" "$p32" "$res"
+  cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
+  for f in $all; do
+    mkdir -p "$res/${f%/*}"
+    echo "$f v1" >"$res/$f"
+  done
+  echo stock >"$ux/winemac.so"
+  echo keep >"$ed/sentinel"
+  cp "$ed/.engine-stamp" "$ROOT/ov-engine-stamp"
+
+  out="$(SWG_ON_MAC_DRY_RUN=1 fx_ov_swg setup-engine)"
+  check "dry run names the files and changes nothing" \
+    test -n "$(grep -F "[dry-run] copy $res/wine/winemac.so" <<<"$out")" -a "$(cat "$ux/winemac.so")" = stock -a ! -e "$stamp"
+
+  fx_ov_swg setup-engine >/dev/null
+  check "no stamp: ntdll.so applied" fx_ov_same wine/ntdll.so "$ux/ntdll.so"
+  check "no stamp: winemac.so applied" fx_ov_same wine/winemac.so "$ux/winemac.so"
+  check "no stamp: 64-bit winemac.drv applied" fx_ov_same wine/x86_64-windows/winemac.drv "$p64/winemac.drv"
+  check "no stamp: 32-bit winemac.drv applied" fx_ov_same wine/i386-windows/winemac.drv "$p32/winemac.drv"
+  check "no stamp: d9mt's winemetal.so applied" fx_ov_same d9mt/winemetal.so "$ux/winemetal.so"
+  check "no stamp: d9mt's 64-bit winemetal.dll applied" fx_ov_same d9mt/winemetal64.dll "$p64/winemetal.dll"
+  check "no stamp: d9mt's 32-bit winemetal.dll applied" fx_ov_same d9mt/winemetal32.dll "$p32/winemetal.dll"
+  check "no stamp: Mullion applied in dxgi/dxmt" fx_ov_same mullion/x86_64-unix/winemetal.so "$dxmt/x86_64-unix/winemetal.so"
+  check "a .so is executable" test -x "$ux/winemac.so"
+  check "stamp lists the 9 files applied to the engine" test "$(wc -l <"$stamp" | tr -d ' ')" = 9
+  check "stamp doesn't depend on where the app is" bash -c "! grep -qF '$ROOT' \"$stamp\""
+
+  # Unchanged: nothing is written, by setup-engine, launch or status, nor after moving the app
+  id="$(fx_ov_swg server-create --name "Overlays" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
+  prefix="$APP_SUP/servers/$id/prefix"
+  fx_ov_swg prepare-prefix "$id" >/dev/null
+  mkdir -p "$prefix/drive_c/windows/syswow64"
+  fx_ov_swg launch "$id" >/dev/null
+  check "launch installs both d3d9.dll" \
+    bash -c "cmp -s \"$res/d9mt/d3d9-x64.dll\" \"$prefix/drive_c/windows/system32/d3d9.dll\" && cmp -s \"$res/d9mt/d3d9.dll\" \"$prefix/drive_c/windows/syswow64/d3d9.dll\""
+  set -- "$stamp" "$ux/winemac.so" "$ux/ntdll.so" "$ux/winemetal.so" "$p64/winemetal.dll" "$p32/winemetal.dll" \
+    "$dxmt/x86_64-windows/d3d12.dll" "$prefix/drive_c/windows/system32/d3d9.dll" "$prefix/drive_c/windows/syswow64/d3d9.dll"
+  before="$(fx_ov_inode "$@")"
+  cp -R "$res" "$ROOT/ov-res-moved"
+  out="$(fx_ov_swg setup-engine; fx_ov_swg launch "$id"; fx_ov_swg status; /bin/bash "$ROOT/ov-res-moved/swg.sh" setup-engine)"
+  check "unchanged overlays: no file is written again" test "$(fx_ov_inode "$@")" = "$before"
+  check "unchanged overlays: no step for them" bash -c '! grep -q "^@step Applying" <<<"$1"' _ "$out"
+
+  # An app update: launch alone applies the changed files, and only those
+  for f in wine/winemac.so wine/ntdll.so d9mt/winemetal.so d9mt/d3d9.dll d9mt/d3d9-x64.dll; do echo "$f v2" >"$res/$f"; done
+  before="$(fx_ov_inode "$p64/winemetal.dll" "$p32/winemac.drv")"
+  out="$(fx_ov_swg launch "$id")"
+  check "update: launch says it applies them" grep -q '^@step Applying' <<<"$out"
+  check "update: winemac.so" fx_ov_same wine/winemac.so "$ux/winemac.so"
+  check "update: ntdll.so" fx_ov_same wine/ntdll.so "$ux/ntdll.so"
+  check "update: d9mt's winemetal.so" fx_ov_same d9mt/winemetal.so "$ux/winemetal.so"
+  check "update: 64-bit d3d9.dll in the prefix" fx_ov_same d9mt/d3d9-x64.dll "$prefix/drive_c/windows/system32/d3d9.dll"
+  check "update: 32-bit d3d9.dll in the prefix" fx_ov_same d9mt/d3d9.dll "$prefix/drive_c/windows/syswow64/d3d9.dll"
+  check "update: files that didn't change aren't written" test "$(fx_ov_inode "$p64/winemetal.dll" "$p32/winemac.drv")" = "$before"
+  check "update: the engine isn't unpacked again" \
+    bash -c "[ -f \"$ed/sentinel\" ] && cmp -s \"$ROOT/ov-engine-stamp\" \"$ed/.engine-stamp\" && ! ls \"$CACHES/downloads\" | grep -q '^wine-'"
+  before="$(fx_ov_inode "$@")"
+  fx_ov_swg setup-engine >/dev/null
+  check "after the update: nothing is written again" test "$(fx_ov_inode "$@")" = "$before"
+
+  # A failed update leaves no stamp, so the next start does it again
+  echo "winemac v3" >"$res/wine/winemac.so"
+  mkdir -p "$ROOT/ov-bin"
+  printf '#!/bin/bash\ncase "$*" in *winemac.so*) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$ROOT/ov-bin/mv"
+  chmod 755 "$ROOT/ov-bin/mv"
+  check_fail "a failed update fails setup-engine" env PATH="$ROOT/ov-bin:$PATH" /bin/bash "$res/swg.sh" setup-engine
+  check "a failed update leaves no stamp" test ! -e "$stamp"
+  fx_ov_swg setup-engine >/dev/null
+  check "the next start finishes it" bash -c "cmp -s \"$res/wine/winemac.so\" \"$ux/winemac.so\" && [ -f \"$stamp\" ]"
+
+  fx_ov_swg server-remove "$id" --delete-game >/dev/null
+}
+
+# --- Group 7: state-cache (d9mt's pipeline state cache: how many it keeps, and a list to start from)
+# fx_sc_env <name> [VAR=value...]: launch with those variables, then the value <name> had for Wine,
+# or "none"
+fx_sc_env() {
+  local name=$1 log="$LOGS/servers/$FX_SC_ID/effective-env.txt"
+  shift
+  rm -f "$log"
+  env "$@" /bin/bash "$ROOT/sc-res/swg.sh" launch "$FX_SC_ID" >/dev/null || return 1
+  if grep -q "^$name=" "$log"; then sed -n "s/^$name=//p" "$log"; else echo none; fi
+}
+
+fx_state_cache() {
+  local res="$ROOT/sc-res" file="SwgClient_r.exe.d9mtstate" own
+  plant_stub_engine
+  plant_stub_d3dx9
+  mkdir -p "$res/d9mt"
+  cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
+  FX_SC_ID="$(/bin/bash "$res/swg.sh" server-create --name "State Cache" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
+  own="$APP_SUP/servers/$FX_SC_ID/d9mt/$file"
+
+  check "D9MT_STATE_CACHE_MAX is 2048" test "$(fx_sc_env D9MT_STATE_CACHE_MAX)" = 2048
+  check "the caller's D9MT_STATE_CACHE_MAX wins" test "$(fx_sc_env D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_MAX=4096)" = 4096
+
+  check "no seed file: no D9MT_STATE_CACHE_SEED" test "$(fx_sc_env D9MT_STATE_CACHE_SEED)" = none
+  echo seed >"$res/d9mt/$file"
+  check "a seed in the app is used" test "$(fx_sc_env D9MT_STATE_CACHE_SEED)" = "$res/d9mt/$file"
+  mkdir -p "${own%/*}"
+  echo seed >"$own"
+  check "the server's own seed comes first" test "$(fx_sc_env D9MT_STATE_CACHE_SEED)" = "$own"
+  check "the caller's D9MT_STATE_CACHE_SEED wins" test "$(fx_sc_env D9MT_STATE_CACHE_SEED D9MT_STATE_CACHE_SEED=/mine)" = /mine
+  check "an empty D9MT_STATE_CACHE_SEED turns it off" test -z "$(fx_sc_env D9MT_STATE_CACHE_SEED D9MT_STATE_CACHE_SEED=)"
+
+  /bin/bash "$res/swg.sh" server-set "$FX_SC_ID" driver mullion >/dev/null
+  check "Mullion gets no cap" test "$(fx_sc_env D9MT_STATE_CACHE_MAX)" = none
+  check "Mullion gets no seed" test "$(fx_sc_env D9MT_STATE_CACHE_SEED)" = none
+  /bin/bash "$res/swg.sh" server-remove "$FX_SC_ID" --delete-game >/dev/null
+}
+
+# --- Group 8: prefix-lifecycle-and-installer
 fx_prefix_lifecycle_and_installer() {
   plant_stub_engine
   plant_stub_d3dx9
@@ -670,7 +799,7 @@ fx_prefix_lifecycle_and_installer() {
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 7: collect-logs-redaction
+# --- Group 9: collect-logs-redaction
 fx_collect_logs_redaction() {
   local id zip_path unzip_dir
   id="$(/bin/bash "$SWG_SH" server-create --name "SWG Redact Test" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
@@ -760,7 +889,7 @@ EOF
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
-# --- Group 8: driver-pins (check-d9mt-pin.sh and check-mullion-pin.sh on planted trees)
+# --- Group 10: driver-pins (check-d9mt-pin.sh and check-mullion-pin.sh on planted trees)
 fx_pin_run() {
   local script=$1 d=$2
   shift 2
@@ -991,7 +1120,7 @@ GH
   check "mullion-pin: repo src/swg.sh MULLION_* lines agree" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -Eqx '\[Mullion pin\] pin [0-9a-f]{40}' \"$md/out.txt\""
 }
 
-# --- Group 9: protocol-and-self
+# --- Group 11: protocol-and-self
 fx_protocol_and_self() {
   local out
   out="$(/bin/bash "$SWG_SH" unknown-command 2>&1 || true)"
@@ -1009,6 +1138,8 @@ for g in $FX_GROUPS; do
     link-existing-folder) fx_link_existing_folder ;;
     drivers-and-settings) fx_drivers_and_settings ;;
     game-mode-and-app-identity) fx_game_mode_and_app_identity ;;
+    engine-overlays) fx_engine_overlays ;;
+    state-cache) fx_state_cache ;;
     prefix-lifecycle-and-installer) fx_prefix_lifecycle_and_installer ;;
     collect-logs-redaction) fx_collect_logs_redaction ;;
     driver-pins) fx_driver_pins ;;

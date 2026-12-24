@@ -189,6 +189,11 @@ sha256_file() {
   fi
 }
 
+# "<SHA-256>  <path>" per file; fails if one can't be read
+sha256_list() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi
+}
+
 file_size() {
   if [ "$(uname -s)" = "Darwin" ]; then
     stat -f %z "$1" 2>/dev/null || echo 0
@@ -1480,52 +1485,65 @@ retire_old_gamemode() {
   run rm -rf "$GAMEMODE_APP_OLD" || log "could not remove $GAMEMODE_APP_OLD"
 }
 
-apply_engine_overlays() {
-  local ed=$1 unix_dir pe64_dir pe32_dir f mode
-  unix_dir="$ed/$(engine_unix_libdir "$ENGINE_ARCH")"
-  pe64_dir="$ed/$(engine_pe64_libdir "$ENGINE_ARCH")"
-  pe32_dir="$ed/lib/wine/i386-windows"
-
-  # Bundled d9mt winemetal bridge (installed when bundled in Resources/d9mt)
-  if [ -f "$RES/d9mt/winemetal.so" ] && [ -d "$unix_dir" ]; then
-    copy_atomic "$RES/d9mt/winemetal.so" "$unix_dir/winemetal.so" 755
-  fi
-  if [ -f "$RES/d9mt/winemetal64.dll" ] && [ -d "$pe64_dir" ]; then
-    copy_atomic "$RES/d9mt/winemetal64.dll" "$pe64_dir/winemetal.dll" 644
-  elif [ -f "$RES/d9mt/winemetal.dll" ] && [ -d "$pe64_dir" ]; then
-    copy_atomic "$RES/d9mt/winemetal.dll" "$pe64_dir/winemetal.dll" 644
-  fi
-  if [ -f "$RES/d9mt/winemetal32.dll" ] && [ -d "$pe32_dir" ]; then
-    copy_atomic "$RES/d9mt/winemetal32.dll" "$pe32_dir/winemetal.dll" 644
-  fi
-
-  # Bundled Mullion into the engine's dxgi/dxmt tree (keeps d9mt's main bridge isolated)
-  if [ -d "$RES/mullion" ] && [ -d "$ed/lib/wine/dxgi/dxmt" ]; then
+# The bundled files that replace ones of engine <dir>, as <mode>|<path under $RES>|<path under dir>:
+# d9mt's bridge, Mullion in the engine's dxgi/dxmt tree (apart from d9mt's bridge), and the patched
+# ntdll and winemac. Leaves out files this app doesn't bundle and folders the engine doesn't have.
+engine_overlays() {
+  local ed=$1 unix_dir pe64_dir pe32_dir="lib/wine/i386-windows" dxmt_dir="lib/wine/dxgi/dxmt"
+  local bridge64="winemetal64.dll" f mode src dir name
+  unix_dir="$(engine_unix_libdir "$ENGINE_ARCH")"
+  pe64_dir="$(engine_pe64_libdir "$ENGINE_ARCH")"
+  [ -f "$RES/d9mt/$bridge64" ] || bridge64="winemetal.dll"
+  {
+    echo "755|d9mt/winemetal.so|$unix_dir|winemetal.so"
+    echo "644|d9mt/$bridge64|$pe64_dir|winemetal.dll"
+    echo "644|d9mt/winemetal32.dll|$pe32_dir|winemetal.dll"
     for f in $MULLION_FILES; do
-      [ -f "$RES/mullion/$f" ] || continue
       case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
-      copy_atomic "$RES/mullion/$f" "$ed/lib/wine/dxgi/dxmt/$f" "$mode"
+      echo "$mode|mullion/$f|$dxmt_dir|$f"
     done
+    echo "755|wine/ntdll.so|$unix_dir|ntdll.so"
+    echo "755|wine/winemac.so|$unix_dir|winemac.so"
+    echo "644|wine/x86_64-windows/winemac.drv|$pe64_dir|winemac.drv"
+    echo "644|wine/i386-windows/winemac.drv|$pe32_dir|winemac.drv"
+  } | while IFS='|' read -r mode src dir name; do
+    if [ -f "$RES/$src" ] && [ -d "$ed/$dir" ]; then
+      echo "$mode|$src|$dir/$name"
+    fi
+  done
+}
+
+# Bring engine <dir>'s overlays up to this app's. <dir>/.overlay-stamp lists the SHA-256 of each
+# bundled file applied last, so an app update reaches an engine that is already unpacked, and
+# nothing is written while the list matches. Files are replaced by rename: a game that is running
+# keeps the ones it has open. A file this app no longer bundles stays as it is in the engine.
+apply_engine_overlays() {
+  local ed=$1 stamp="$1/.overlay-stamp" rows srcs want mode src dst
+  rows="$(engine_overlays "$ed")"
+  [ -n "$rows" ] || return 0
+  srcs="$(printf '%s\n' "$rows" | cut -d'|' -f2)"
+  # shellcheck disable=SC2086 # one word per file, no spaces in them
+  want="$(cd "$RES" && sha256_list $srcs)" || die "Could not read the bundled Wine and driver files in $RES."
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
+    return 0
   fi
 
-  # Patched ntdll.so and winemac driver (when bundled in Resources/wine)
-  if [ -f "$RES/wine/ntdll.so" ] && [ -d "$unix_dir" ]; then
-    copy_atomic "$RES/wine/ntdll.so" "$unix_dir/ntdll.so" 755
-  fi
-  if [ -f "$RES/wine/winemac.so" ] && [ -d "$unix_dir" ]; then
-    copy_atomic "$RES/wine/winemac.so" "$unix_dir/winemac.so" 755
-  fi
-  if [ -f "$RES/wine/x86_64-windows/winemac.drv" ] && [ -d "$pe64_dir" ]; then
-    copy_atomic "$RES/wine/x86_64-windows/winemac.drv" "$pe64_dir/winemac.drv" 644
-  fi
-  if [ -f "$RES/wine/i386-windows/winemac.drv" ] && [ -d "$pe32_dir" ]; then
-    copy_atomic "$RES/wine/i386-windows/winemac.drv" "$pe32_dir/winemac.drv" 644
-  fi
+  step "Applying the app's Wine and driver files to $ENGINE_ID"
+  # No stamp while the files are mixed: an interrupted update is done again
+  run rm -f "$stamp"
+  while IFS='|' read -r mode src dst; do
+    cmp -s "$RES/$src" "$ed/$dst" || copy_atomic "$RES/$src" "$ed/$dst" "$mode" ||
+      die "Could not update $dst in the Wine engine."
+  done <<EOF
+$rows
+EOF
+  printf '%s\n' "$want" | put_atomic "$stamp" 644
 }
 
 ensure_engine() {
   if engine_ready; then
     say "Wine engine $ENGINE_TITLE ($ENGINE_ID) is ready"
+    apply_engine_overlays "$ENGINE_DIR"
     if ! gamemode_ready && [ -n "$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")" ]; then
       assemble_gamemode
     fi
@@ -1613,16 +1631,23 @@ install_d3dx9_in_prefix() {
   set_reg "$prefix" 'Software\\Wine\\DllOverrides' d3dx9_31 native,builtin
 }
 
+# Runs on every prepare-prefix and launch, so a prefix gets an updated app's d3d9.dll
 install_d9mt_in_prefix() {
-  local prefix=$1 sys32="$1/drive_c/windows/system32" wow64="$1/drive_c/windows/syswow64"
-  if [ -f "$RES/d9mt/d3d9-x64.dll" ] && [ -d "$sys32" ]; then
-    copy_atomic "$RES/d9mt/d3d9-x64.dll" "$sys32/d3d9.dll" 644
+  local sys32="$1/drive_c/windows/system32" wow64="$1/drive_c/windows/syswow64"
+  if [ -d "$sys32" ]; then
+    copy_if_changed "$RES/d9mt/d3d9-x64.dll" "$sys32/d3d9.dll"
   fi
-  if [ -f "$RES/d9mt/d3d9.dll" ] && [ -d "$wow64" ]; then
-    copy_atomic "$RES/d9mt/d3d9.dll" "$wow64/d3d9.dll" 644
-  elif [ -f "$RES/d9mt/d3d9.dll" ] && [ -d "$sys32" ] && [ ! -f "$RES/d9mt/d3d9-x64.dll" ]; then
-    copy_atomic "$RES/d9mt/d3d9.dll" "$sys32/d3d9.dll" 644
+  if [ -d "$wow64" ]; then
+    copy_if_changed "$RES/d9mt/d3d9.dll" "$wow64/d3d9.dll"
+  elif [ -d "$sys32" ] && [ ! -f "$RES/d9mt/d3d9-x64.dll" ]; then
+    copy_if_changed "$RES/d9mt/d3d9.dll" "$sys32/d3d9.dll"
   fi
+}
+
+# Nothing to do if the app doesn't bundle <src>
+copy_if_changed() {
+  [ -f "$1" ] || return 0
+  cmp -s "$1" "$2" || copy_atomic "$1" "$2" 644 || die "Could not update $2."
 }
 
 # --- Prefix lifecycle (ADR 0004: no silent deletion, in-place repair, drive_c safety)
