@@ -736,15 +736,29 @@ engine_ready() {
   [ -x "$ENGINE_DIR/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ]
 }
 
-# False also for an older version's bundle (no icon, the old name or identifier) and for another
-# icon than this app's, so ensure_engine makes it again.
-gamemode_ready() {
-  local c="$GAMEMODE_APP/Contents"
-  [ ! -e "$GAMEMODE_APP_OLD" ] && [ -f "$c/MacOS/SWGGame" ] && [ -s "$c/Resources/app.icns" ] || return 1
+# The bundle's ntdll.so link, relative to its Contents/MacOS. The loader looks for ntdll.so beside
+# itself, and without it nothing starts.
+gamemode_ntdll_link() {
+  echo "../../../../../engines/$ENGINE_ID/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+}
+
+# gamemode_bundle_ok <bundle in $GAMEMODE_DIR>: it is complete and made for this engine and app
+gamemode_bundle_ok() {
+  local c="$1/Contents" loader
+  loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
+  [ -n "$loader" ] && [ -x "$c/MacOS/SWGGame" ] && cmp -s "$loader" "$c/MacOS/SWGGame" || return 1
+  [ "$(readlink "$c/MacOS/ntdll.so" 2>/dev/null || true)" = "$(gamemode_ntdll_link)" ] || return 1
+  [ -f "$c/MacOS/ntdll.so" ] && [ -r "$c/MacOS/ntdll.so" ] && [ -s "$c/Resources/app.icns" ] || return 1
   [ ! -f "$GAMEMODE_ICON" ] || cmp -s "$GAMEMODE_ICON" "$c/Resources/app.icns" || return 1
   grep -qF '<key>CFBundleIconFile</key><string>app.icns</string>' "$c/Info.plist" 2>/dev/null &&
     grep -qF "<key>CFBundleIdentifier</key><string>$GAMEMODE_ID</string>" "$c/Info.plist" &&
     grep -qF '<key>GCSupportsGameMode</key><true/>' "$c/Info.plist"
+}
+
+# False also for an older version's bundle (no icon, the old name or identifier) and for another
+# icon than this app's, so ensure_engine makes it again.
+gamemode_ready() {
+  [ ! -e "$GAMEMODE_APP_OLD" ] && gamemode_bundle_ok "$GAMEMODE_APP"
 }
 
 # --- app.json state (locked, atomic, schemaVersion validated)
@@ -1407,12 +1421,15 @@ fetch_verified() {
 # --- Engine setup and Game Mode bundle assembly (ADR 0003)
 # macOS's Game Mode banner looks the bundle's icon up in LaunchServices by its identifier, so the
 # finished bundle is registered there. Without an icon to copy no bundle is made at all: macOS would
-# keep "no icon" for its identifier for good.
+# keep "no icon" for its identifier for good. A bundle that is ready is left alone, and a new one
+# takes its place only when it is complete: otherwise this only warns, and wine-wrapper.sh starts the
+# game without Game Mode.
 assemble_gamemode() {
-  local loader unix_dir new_app
+  local loader ntdll new_app
   loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
   [ -n "$loader" ] && [ -f "$loader" ] || die "Engine loader not found under $ENGINE_DIR."
-  unix_dir="$(engine_unix_libdir "$ENGINE_ARCH")"
+  ! gamemode_ready || return 0
+  ntdll="$ENGINE_DIR/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
 
   step "Assembling Game Mode bundle for $ENGINE_ID"
   if [ -n "$DRY" ]; then
@@ -1422,6 +1439,10 @@ assemble_gamemode() {
   fi
   if [ ! -s "$GAMEMODE_ICON" ]; then
     warn "No Game Mode bundle: $GAMEMODE_ICON is missing."
+    return 0
+  fi
+  if [ ! -f "$ntdll" ] || [ ! -r "$ntdll" ]; then
+    warn "No new Game Mode bundle: $ntdll is missing or unreadable."
     return 0
   fi
   mkdir -p "$GAMEMODE_DIR"
@@ -1457,10 +1478,15 @@ EOF
     cp "$loader" "$new_app/Contents/MacOS/SWGGame"
   fi
   chmod 755 "$new_app/Contents/MacOS/SWGGame"
-  ln -s "../../../../../engines/$ENGINE_ID/$unix_dir/ntdll.so" "$new_app/Contents/MacOS/ntdll.so"
+  ln -s "$(gamemode_ntdll_link)" "$new_app/Contents/MacOS/ntdll.so"
   printf 'engine_id=%s\nengine_arch=%s\nloader=%s\n' "$ENGINE_ID" "$ENGINE_ARCH" "$loader" \
     | put_atomic "$new_app/Contents/.source" 644
 
+  if ! gamemode_bundle_ok "$new_app"; then
+    rm -rf "$new_app"
+    warn "No new Game Mode bundle: the assembled one is incomplete."
+    return 0
+  fi
   rm -rf "$GAMEMODE_APP"
   mv "$new_app" "$GAMEMODE_APP"
   if [ -x "$LSREGISTER" ]; then
@@ -2006,6 +2032,7 @@ cmd_assemble_gamemode() {
   init_logfile
   [ -n "$DRY" ] || [ -s "$GAMEMODE_ICON" ] || die "No Game Mode bundle: $GAMEMODE_ICON is missing."
   assemble_gamemode
+  [ -n "$DRY" ] || gamemode_bundle_ok "$GAMEMODE_APP" || die "Could not assemble the Game Mode bundle at $GAMEMODE_APP."
   echo "@done Game Mode bundle assembled at $GAMEMODE_APP."
 }
 
