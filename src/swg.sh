@@ -733,7 +733,11 @@ engine_loader() {
 }
 
 engine_ready() {
-  [ -x "$ENGINE_DIR/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ]
+  local loader ntdll
+  loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
+  ntdll="$ENGINE_DIR/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+  [ -x "$ENGINE_DIR/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ] &&
+    [ -n "$loader" ] && [ -x "$loader" ] && [ -f "$ntdll" ] && [ -r "$ntdll" ]
 }
 
 # The bundle's ntdll.so link, relative to its Contents/MacOS. The loader looks for ntdll.so beside
@@ -1570,9 +1574,7 @@ ensure_engine() {
   if engine_ready; then
     say "Wine engine $ENGINE_TITLE ($ENGINE_ID) is ready"
     apply_engine_overlays "$ENGINE_DIR"
-    if ! gamemode_ready && [ -n "$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")" ]; then
-      assemble_gamemode
-    fi
+    assemble_gamemode
     return 0
   fi
 
