@@ -55,7 +55,8 @@ esac
 [ $# -ge 1 ] || { echo "usage: wine-wrapper.sh --env <file> [--mode launcher|game|installer] [--cwd <dir>] [--] <program> [args...]" >&2; exit 2; }
 [ -n "$ENV_FILE" ] && [ -f "$ENV_FILE" ] || { echo "wine-wrapper: missing env file: ${ENV_FILE:-<none>}" >&2; exit 1; }
 
-# Preserve caller-provided sandbox overrides before sourcing runtime/env
+# Preserve caller-provided WINEMSYNC and sandbox overrides before sourcing runtime/env
+ORIG_MSYNC="${WINEMSYNC:-}"
 ORIG_ROOT="${SWG_ON_MAC_ROOT:-}"
 ORIG_MACOS_VER="${SWG_ON_MAC_MACOS_VERSION:-}"
 
@@ -66,6 +67,7 @@ set +a
 # Only the game gets these, from export_app_identity
 unset SWG_APP_ICON SWG_APP_NAME SWG_APP_BUNDLE SWG_APP_BUNDLE_ID
 
+[ -z "$ORIG_MSYNC" ] || export WINEMSYNC="$ORIG_MSYNC"
 if [ -n "$ORIG_ROOT" ]; then
   export SWG_ON_MAC_ROOT="$ORIG_ROOT"
 fi
