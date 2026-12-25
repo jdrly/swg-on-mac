@@ -425,6 +425,29 @@ fx_gm_plant_old() {
   echo '<key>CFBundleIdentifier</key><string>cz.jandrly.swgonmac.game</string>' >"$FX_GM_OLD/Contents/Info.plist"
   echo loader >"$FX_GM_OLD/Contents/MacOS/SWGGame"
 }
+fx_gm_engine_ready() { grep -qx "engine_ready=$1" <<<"$(fx_gm_swg status)"; }
+# Pack the stub engine as the download this group's swg.sh expects, already in the cache
+fx_gm_pack_engine() {
+  local pkg="$ROOT/engine-pkg" ux
+  ux="$pkg/wine/lib/wine/x86_64-unix"
+  mkdir -p "$pkg" "$CACHES/downloads"
+  cp -R "$APP_SUP/engines/$1" "$pkg/wine"
+  rm "$pkg/wine/.engine-stamp"
+  FX_GM_ARCHIVE="$CACHES/downloads/$(sed -n 's/^ENGINE_URL="\(.*\)"$/\1/p' "$SWG_SH" | sed 's|.*/||')"
+  tar -cJf "$FX_GM_ARCHIVE" -C "$pkg" wine
+  sed -e "s/^ENGINE_SHA256=.*/ENGINE_SHA256=\"$(sha256_file "$FX_GM_ARCHIVE")\"/" \
+    -e "s/^ENGINE_LOADER_SHA256=.*/ENGINE_LOADER_SHA256=\"$(sha256_file "$ux/wine")\"/" \
+    -e "s/^ENGINE_NTDLL_SHA256=.*/ENGINE_NTDLL_SHA256=\"$(sha256_file "$ux/ntdll.so")\"/" "$SWG_SH" >"$ROOT/res/swg.sh"
+}
+fx_gm_break_engine() {
+  local loader="${FX_GM_NTDLL%/*}/wine"
+  case "$1" in
+    "missing ntdll.so") rm -f "$FX_GM_NTDLL" ;;
+    "a folder for ntdll.so") rm -f "$FX_GM_NTDLL"; mkdir "$FX_GM_NTDLL" ;;
+    "missing loader") rm -f "$loader" ;;
+    "loader not executable") chmod 644 "$loader" ;;
+  esac
+}
 # fx_gm_identity <program>: the SWG_APP_* the last Wine start of that program got
 fx_gm_identity() { sed -n "s/^IDENTITY $1|//p" "$ROOT/stub-wine-trace.log" | tail -n 1; }
 
@@ -547,20 +570,32 @@ PY
 
   # An engine without ntdll.so: the bundle stays as it is, and no other takes its place
   n="$(fx_gm_registrations)"
-  mv "$FX_GM_NTDLL" "$ROOT/ntdll.so"
+  fx_gm_pack_engine "$eid"
+  fx_gm_break_engine "missing ntdll.so"
   touch "$FX_GM/kept"
   check "engine without ntdll.so: gamemode_ready=no" fx_gm_ready no
-  check "engine without ntdll.so: setup-engine warns and goes on" grep -q 'No new Game Mode bundle: .*/ntdll\.so' <<<"$(fx_gm_swg setup-engine 2>&1)"
   check_fail "engine without ntdll.so: assemble-gamemode fails" fx_gm_swg assemble-gamemode
+  check "engine without ntdll.so: assemble-gamemode names the file" grep -q 'No new Game Mode bundle: .*/ntdll\.so' <<<"$(fx_gm_swg assemble-gamemode 2>&1 || true)"
   check "engine without ntdll.so: the bundle isn't replaced or registered" test -e "$FX_GM/kept" -a "$(fx_gm_registrations)" = "$n"
   check "engine without ntdll.so: nothing is left beside the bundle" test "$(ls -A "$APP_SUP/gamemode/$eid")" = "Star Wars Galaxies.app"
-  mv "$ROOT/ntdll.so" "$FX_GM_NTDLL"
   rm "$FX_GM/kept"
+  fx_gm_swg setup-engine >/dev/null
+
+  # An incomplete engine isn't ready, and setup-engine unpacks it again
+  check "complete engine: engine_ready=yes" fx_gm_engine_ready yes
+  for what in "missing ntdll.so" "a folder for ntdll.so" "missing loader" "loader not executable"; do
+    fx_gm_break_engine "$what"
+    check "engine, $what: engine_ready=no" fx_gm_engine_ready no
+    fx_gm_swg setup-engine >/dev/null
+    check "engine, $what: repaired" fx_gm_engine_ready yes
+    check "engine, $what: Game Mode is ready too" fx_gm_ready yes
+  done
+  rm "$FX_GM_ARCHIVE"
 
   # The wrapper takes the bundle only with an ntdll.so for its loader, also after a start that did
   fx_gm_wrapper "$id"
   check "wrapper: a good bundle runs the game" fx_gm_routed "$id"
-  for what in "missing ntdll.so link" "dangling ntdll.so link"; do
+  for what in "missing ntdll.so link" "a file for the ntdll.so link" "dangling ntdll.so link"; do
     fx_gm_break "$what"
     fx_gm_wrapper "$id"
     check "wrapper, $what: the engine's loader runs the game" fx_gm_fell_back "$id"
