@@ -23,7 +23,7 @@
 #   SWG_ON_MAC_VERSION=X.Y.Z[-dev.N]  override app version (default 0.1.0)
 #   SWG_ON_MAC_COMPILE_ONLY=1         compile src/native/*.swift into .cache/compile-check and exit
 #   SWG_ON_MAC_MULLION_DIR=/path      use a local Mullion tree for development builds only
-#   SWG_ON_MAC_REQUIRE_DRIVERS=1      fail if prebuilt d9mt/winemac/Mullion artifacts are absent
+#   SWG_ON_MAC_REQUIRE_DRIVERS=1      fail if prebuilt d9mt/winemac/ntdll/Mullion artifacts are absent
 #
 # Runs under macOS's /bin/bash 3.2.
 set -euo pipefail
@@ -174,16 +174,21 @@ if [ -d "$NT" ]; then
   for f in ntdll.so VERSION COPYING.LIB LICENSE; do
     [ -f "$NT/$f" ] || { echo "Incomplete $NT: missing $NT/$f" >&2; exit 1; }
   done
-  if [ -f scripts/build-ntdll.sh ]; then
-    NTDLL_PATCHES="$(sed -n 's/^PATCHES="\(.*\)"$/\1/p' scripts/build-ntdll.sh || true)"
-    for p in $NTDLL_PATCHES; do
-      [ ! -f "patches/$p.patch" ] || grep -q "patches/$p.patch sha256 $(shasum -a 256 "patches/$p.patch" | cut -d' ' -f1)" "$NT/VERSION" || {
-        echo "$NT was not built from current patches/$p.patch; run scripts/build-ntdll.sh" >&2
-        exit 1
-      }
-    done
-  fi
+  NTDLL_PATCHES="$(sed -n 's/^PATCHES="\(.*\)"$/\1/p' scripts/build-ntdll.sh)"
+  [ -n "$NTDLL_PATCHES" ] || { echo "scripts/build-ntdll.sh names no PATCHES" >&2; exit 1; }
+  for p in $NTDLL_PATCHES; do
+    [ -f "patches/$p.patch" ] || { echo "Missing patches/$p.patch" >&2; exit 1; }
+    grep -q "patches/$p.patch sha256 $(shasum -a 256 "patches/$p.patch" | cut -d' ' -f1)" "$NT/VERSION" || {
+      echo "$NT was not built from current patches/$p.patch; run scripts/build-ntdll.sh" >&2
+      exit 1
+    }
+  done
   HAS_NT=1
+elif [ -n "$REQUIRE_DRIVERS" ]; then
+  echo "Missing $NT (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2
+  exit 1
+else
+  echo "Note: $NT not present yet; skipping bundled ntdll.so (the engine's own has the msync alert_fd bug)."
 fi
 
 # Mullion (DirectX 12 driver, macOS 26.4+): bundled if MULLION_* pins exist in src/swg.sh

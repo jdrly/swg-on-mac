@@ -1545,16 +1545,20 @@ engine_overlays() {
 
 # Bring engine <dir>'s overlays up to this app's. <dir>/.overlay-stamp lists the SHA-256 of each
 # bundled file applied last, so an app update reaches an engine that is already unpacked, and
-# nothing is written while the list matches. Files are replaced by rename: a game that is running
-# keeps the ones it has open. A file this app no longer bundles stays as it is in the engine.
+# nothing is written while the list matches. ntdll.so is compared itself too: the engine's own one
+# closes unrelated file descriptors under WINEMSYNC=1 (patches/ntdll-msync-alert-fd.patch). Files are
+# replaced by rename: a game that is running keeps the ones it has open. A file this app no longer
+# bundles stays as it is in the engine.
 apply_engine_overlays() {
-  local ed=$1 stamp="$1/.overlay-stamp" rows srcs want mode src dst
+  local ed=$1 stamp="$1/.overlay-stamp" rows srcs want mode src dst ntdll
+  ntdll="$ed/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
   rows="$(engine_overlays "$ed")"
   [ -n "$rows" ] || return 0
   srcs="$(printf '%s\n' "$rows" | cut -d'|' -f2)"
   # shellcheck disable=SC2086 # one word per file, no spaces in them
   want="$(cd "$RES" && sha256_list $srcs)" || die "Could not read the bundled Wine and driver files in $RES."
-  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] &&
+    { [ ! -f "$RES/wine/ntdll.so" ] || cmp -s "$RES/wine/ntdll.so" "$ntdll"; }; then
     return 0
   fi
 

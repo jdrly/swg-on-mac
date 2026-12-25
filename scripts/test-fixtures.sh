@@ -11,7 +11,7 @@
 #
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
-#   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self
+#   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins build-ntdll protocol-and-self
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -23,7 +23,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer collect-logs-redaction driver-pins build-ntdll protocol-and-self"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -80,7 +80,7 @@ export SWG_ON_MAC_ROOT="$ROOT/root"
 export PATH="$ROOT/stand-ins:$PATH"
 export SWG_ON_MAC_MACOS_VERSION="26.4"
 unset SWG_ON_MAC_DRY_RUN SWG_ON_MAC_ENGINE_ID SWG_ON_MAC_ENGINE_ARCH SWG_ON_MAC_D3DX9_SHA256 SWG_ON_MAC_LSREGISTER
-unset D9MT_STATE_CACHE D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_SEED
+unset WINEMSYNC D9MT_STATE_CACHE D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_SEED
 
 APP_SUP="$SWG_ON_MAC_ROOT/home/Library/Application Support/SWG on Mac"
 CACHES="$SWG_ON_MAC_ROOT/home/Library/Caches/SWG on Mac"
@@ -590,6 +590,16 @@ PY
     check "engine, $what: repaired" fx_gm_engine_ready yes
     check "engine, $what: Game Mode is ready too" fx_gm_ready yes
   done
+
+  # A freshly unpacked engine gets the app's ntdll.so in place of its own
+  mkdir -p "$res/wine"
+  echo patched-ntdll >"$res/wine/ntdll.so"
+  rm -rf "$APP_SUP/engines/$eid"
+  fx_gm_swg setup-engine >/dev/null
+  check "fresh engine: it has the app's ntdll.so" cmp -s "$res/wine/ntdll.so" "$FX_GM_NTDLL"
+  check "fresh engine: the stamp records it" \
+    grep -qx "$(sha256_file "$res/wine/ntdll.so")  wine/ntdll.so" "$APP_SUP/engines/$eid/.overlay-stamp"
+  rm -r "$res/wine"
   rm "$FX_GM_ARCHIVE"
 
   # The wrapper takes the bundle only with an ntdll.so for its loader, also after a start that did
@@ -637,6 +647,12 @@ fx_ov_swg() { /bin/bash "$ROOT/ov-res/swg.sh" "$@"; }
 fx_ov_inode() { ls -i "$@" | awk '{ print $1 }'; }
 fx_ov_same() { cmp -s "$ROOT/ov-res/$1" "$2"; }
 
+# fx_ov_msync [VAR=value...]: launch with those variables, then the WINEMSYNC Wine got
+fx_ov_msync() {
+  env "$@" /bin/bash "$ROOT/ov-res/swg.sh" launch "$FX_OV_ID" >/dev/null || return 1
+  sed -n 's/^WINEMSYNC=//p' "$LOGS/servers/$FX_OV_ID/effective-env.txt"
+}
+
 fx_engine_overlays() {
   # An engine of its own, unpacked by a version that wrote no .overlay-stamp
   local eid="overlay-test" res="$ROOT/ov-res" ed="$APP_SUP/engines/overlay-test" id prefix out f before
@@ -677,6 +693,7 @@ fx_engine_overlays() {
 
   # Unchanged: nothing is written, by setup-engine, launch or status, nor after moving the app
   id="$(fx_ov_swg server-create --name "Overlays" --source installer --driver d9mt --launcher "Launcher.exe" | sed -n 's/^id=//p' | head -1)"
+  FX_OV_ID="$id"
   prefix="$APP_SUP/servers/$id/prefix"
   fx_ov_swg prepare-prefix "$id" >/dev/null
   mkdir -p "$prefix/drive_c/windows/syswow64"
@@ -690,6 +707,32 @@ fx_engine_overlays() {
   out="$(fx_ov_swg setup-engine; fx_ov_swg launch "$id"; fx_ov_swg status; /bin/bash "$ROOT/ov-res-moved/swg.sh" setup-engine)"
   check "unchanged overlays: no file is written again" test "$(fx_ov_inode "$@")" = "$before"
   check "unchanged overlays: no step for them" bash -c '! grep -q "^@step Applying" <<<"$1"' _ "$out"
+
+  # The engine's own ntdll.so under a stamp that still matches: launch repairs it before the game starts
+  cp "$stamp" "$ROOT/ov-stamp"
+  echo stub-ntdll >"$ux/ntdll.so"
+  before="$(fx_ov_inode "$ux/winemac.so")"
+  exec 9<"$ux/ntdll.so"
+  mv "$ed/bin/wineserver" "$ROOT/ov-wineserver"
+  printf '#!/bin/bash\ncp %q %q\n' "$ux/ntdll.so" "$ROOT/ov-ntdll-at-start" >"$ed/bin/wineserver"
+  chmod 755 "$ed/bin/wineserver"
+  fx_ov_swg launch "$id" >/dev/null
+  mv "$ROOT/ov-wineserver" "$ed/bin/wineserver"
+  check "stock ntdll.so, matching stamp: launch repairs it" fx_ov_same wine/ntdll.so "$ux/ntdll.so"
+  check "stock ntdll.so, matching stamp: before Wine starts" fx_ov_same wine/ntdll.so "$ROOT/ov-ntdll-at-start"
+  check "stock ntdll.so, matching stamp: by rename, a running game keeps its file" test "$(cat <&9)" = stub-ntdll
+  exec 9<&-
+  check "stock ntdll.so, matching stamp: no other file is written" \
+    test "$(fx_ov_inode "$ux/winemac.so")" = "$before"
+  check "stock ntdll.so, matching stamp: the stamp is recorded again" cmp -s "$ROOT/ov-stamp" "$stamp"
+  echo stub-ntdll >"$ux/ntdll.so"
+  fx_ov_swg setup-engine >/dev/null
+  check "stock ntdll.so, matching stamp: setup-engine repairs it" fx_ov_same wine/ntdll.so "$ux/ntdll.so"
+
+  # WINEMSYNC: on by default, and the caller's own value reaches Wine
+  check "WINEMSYNC is 1" test "$(fx_ov_msync)" = 1
+  check "the caller's WINEMSYNC=0 wins" test "$(fx_ov_msync WINEMSYNC=0)" = 0
+  check "the caller's WINEMSYNC=0 isn't kept for the next launch" test "$(fx_ov_msync)" = 1
 
   # An app update: launch alone applies the changed files, and only those
   for f in wine/winemac.so wine/ntdll.so d9mt/winemetal.so d9mt/d3d9.dll d9mt/d3d9-x64.dll; do echo "$f v2" >"$res/$f"; done
@@ -1209,7 +1252,61 @@ GH
   check "mullion-pin: repo src/swg.sh MULLION_* lines agree" bash -c "[ \"$FX_PIN_RC\" = 0 ] && grep -Eqx '\[Mullion pin\] pin [0-9a-f]{40}' \"$md/out.txt\""
 }
 
-# --- Group 11: protocol-and-self
+# --- Group 11: build-ntdll (build.sh's check of prebuilt/ntdll, in a copy of the files it reads)
+# fx_bn <strict: 1 or empty> <text>: build.sh fails, and its last line has <text>. Nothing is
+# built: a release build refuses SWG_ON_MAC_MULLION_DIR right after the prebuilt checks.
+FX_BN_PASSED="SWG_ON_MAC_MULLION_DIR is for development builds only"
+fx_bn() {
+  local t="$ROOT/build-ntdll"
+  if env -u SWG_ON_MAC_COMPILE_ONLY PATH="$t/bin:$PATH" SWG_ON_MAC_VERSION=0.1.0 SWG_ON_MAC_MULLION_DIR="$t" \
+    SWG_ON_MAC_REQUIRE_DRIVERS="$1" /bin/bash "$t/build.sh" >"$t/out.txt" 2>&1; then return 1; fi
+  tail -n 1 "$t/out.txt" | grep -qF "$2"
+}
+fx_bn_plant() {
+  local nt="$ROOT/build-ntdll/prebuilt/ntdll" f p
+  rm -rf "$nt"
+  mkdir -p "$nt"
+  for f in ntdll.so COPYING.LIB LICENSE; do echo "$f" >"$nt/$f"; done
+  for p in ntdll-msync-alert-fd ntdll-foreign-thread-faults; do
+    echo "  patches/$p.patch sha256 $(sha256_file "$REPO/patches/$p.patch")"
+  done >"$nt/VERSION"
+}
+
+fx_build_ntdll() {
+  local t="$ROOT/build-ntdll" nt="$ROOT/build-ntdll/prebuilt/ntdll" f p
+  mkdir -p "$t/bin" "$t/src" "$t/scripts" "$t/prebuilt/d9mt" "$t/prebuilt/winemac/x86_64-windows" "$t/prebuilt/winemac/i386-windows" \
+    "$t/.cache/sparkle-$(sed -n 's/^SPARKLE_VERSION="\(.*\)"$/\1/p' "$REPO/build.sh")/Sparkle.framework"
+  cp "$REPO/build.sh" "$t/"
+  cp "$SWG_SH" "$t/src/"
+  cp "$REPO/scripts/build-ntdll.sh" "$t/scripts/"
+  cp -R "$REPO/patches" "$t/"
+  printf '#!/bin/bash\necho 26.5\n' >"$t/bin/xcrun"
+  chmod 755 "$t/bin/xcrun"
+  for f in d9mt/d3d9.dll d9mt/winemetal.so d9mt/VERSION d9mt/LICENSE winemac/winemac.so winemac/x86_64-windows/winemac.drv \
+    winemac/i386-windows/winemac.drv winemac/VERSION winemac/COPYING.LIB winemac/LICENSE; do echo "$f" >"$t/prebuilt/$f"; done
+
+  check "no prebuilt/ntdll: a release build with required drivers fails" fx_bn 1 "Missing prebuilt/ntdll"
+  check "no prebuilt/ntdll: another build goes on" fx_bn "" "$FX_BN_PASSED"
+  check "no prebuilt/ntdll: with a note" grep -q '^Note: prebuilt/ntdll not present' "$t/out.txt"
+
+  fx_bn_plant
+  check "prebuilt/ntdll from the current patches passes" fx_bn 1 "$FX_BN_PASSED"
+  for f in ntdll.so VERSION COPYING.LIB LICENSE; do
+    fx_bn_plant
+    rm "$nt/$f"
+    check "prebuilt/ntdll without $f fails" fx_bn 1 "missing prebuilt/ntdll/$f"
+  done
+  for p in ntdll-msync-alert-fd ntdll-foreign-thread-faults; do
+    fx_bn_plant
+    echo changed >>"$t/patches/$p.patch"
+    check "prebuilt/ntdll from another $p.patch fails" fx_bn 1 "not built from current patches/$p.patch"
+    rm "$t/patches/$p.patch"
+    check "a missing $p.patch fails" fx_bn 1 "Missing patches/$p.patch"
+    cp "$REPO/patches/$p.patch" "$t/patches/"
+  done
+}
+
+# --- Group 12: protocol-and-self
 fx_protocol_and_self() {
   local out
   out="$(/bin/bash "$SWG_SH" unknown-command 2>&1 || true)"
@@ -1232,6 +1329,7 @@ for g in $FX_GROUPS; do
     prefix-lifecycle-and-installer) fx_prefix_lifecycle_and_installer ;;
     collect-logs-redaction) fx_collect_logs_redaction ;;
     driver-pins) fx_driver_pins ;;
+    build-ntdll) fx_build_ntdll ;;
     protocol-and-self) fx_protocol_and_self ;;
   esac
 done

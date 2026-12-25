@@ -146,7 +146,7 @@ jobs:
             [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
           done
 
-          # Verify optional driver / winemac / notice artifacts whenever present in repo
+          # Verify optional driver / winemac / ntdll / notice artifacts whenever present in repo
           if [ -d prebuilt/d9mt ]; then
             for f in Contents/Resources/d9mt/d3d9.dll Contents/Resources/d9mt/winemetal.so Contents/Resources/Licenses/d9mt/LICENSE; do
               [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
@@ -155,6 +155,11 @@ jobs:
           if [ -d prebuilt/winemac ]; then
             for f in Contents/Resources/wine/winemac.so Contents/Resources/Licenses/winemac/COPYING.LIB; do
               [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+            done
+          fi
+          if [ -d prebuilt/ntdll ]; then
+            for f in wine/ntdll.so Licenses/ntdll/COPYING.LIB Licenses/ntdll/LICENSE Licenses/ntdll/VERSION; do
+              [ -e "$app/Contents/Resources/$f" ] || { echo "missing: Contents/Resources/$f"; exit 1; }
             done
           fi
           if [ -f THIRD_PARTY_NOTICES.md ]; then

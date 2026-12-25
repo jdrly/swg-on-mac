@@ -51,7 +51,7 @@ into `lib/wine/dxgi/dxmt/` (isolated from d9mt's bridge), and the patched `ntdll
 and `winemac.drv` files. For each DirectX 9 server instance, `src/swg.sh` installs d9mt's
 `d3d9.dll` / `d3d9-x64.dll` and Microsoft's `d3dx9_31.dll` into that server's isolated prefix.
 It records the applied overlays in the engine's `.overlay-stamp` and applies them again when an app
-update bundles different ones.
+update bundles different ones, or when the engine's `ntdll.so` isn't the bundled one.
 
 ## Trademarks
 
