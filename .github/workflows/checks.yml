@@ -47,8 +47,11 @@ jobs:
         run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh sandbox-isolation
 
   bash-syntax:
-    runs-on: macos-26
+    runs-on: nomac
     timeout-minutes: 10
+    env:
+      # The runner's SDK is newer than its macOS; without this, compiled tools need the SDK's macOS
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,8 +104,11 @@ jobs:
         run: scripts/check-mullion-pin.sh --wait 45
 
   build:
-    runs-on: macos-26
+    runs-on: nomac
     timeout-minutes: 25
+    env:
+      # The runner's SDK is newer than its macOS; without this, compiled tools need the SDK's macOS
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

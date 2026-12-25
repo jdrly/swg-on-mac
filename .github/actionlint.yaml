@@ -1,0 +1,4 @@
+# nomac is our macOS 26 runner label: a clean NoMac VM for each job
+self-hosted-runner:
+  labels:
+    - nomac
