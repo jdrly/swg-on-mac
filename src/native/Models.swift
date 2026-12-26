@@ -253,6 +253,11 @@ struct SystemStatus: Equatable, Sendable {
     SystemStatus(raw: parseKeyValues(output))
   }
 
+  // The server's own FEX cache, as FEX_APP_DATA_LOCATION in its runtime/env
+  static func fexCache(home: String, serverId: String) -> String {
+    (home as NSString).appendingPathComponent("Library/Caches/SWG on Mac/shaders/\(serverId)/fex")
+  }
+
   static func effectiveHome() -> String {
     if let root = ProcessInfo.processInfo.environment["SWG_ON_MAC_ROOT"], !root.isEmpty {
       return (root as NSString).appendingPathComponent("home")
@@ -1041,28 +1046,31 @@ final class ServerStore {
     let prefix = appSupport.appendingPathComponent("servers/\(serverId)/prefix")
     guard FileManager.default.isExecutableFile(atPath: tool) else { throw WineToolError.noEngine }
     guard FileManager.default.fileExists(atPath: prefix) else { throw WineToolError.noPrefix }
+    let home = SystemStatus.effectiveHome()
+    var fexCache: String?
+    if status.isArm64Engine {
+      let dir = SystemStatus.fexCache(home: home, serverId: serverId)
+      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      fexCache = dir
+    }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: tool)
     proc.arguments = arguments
-    proc.environment = Self.cleanWineEnvironment(
-      home: SystemStatus.effectiveHome(),
-      prefix: prefix,
-      isArm64: status.isArm64Engine
-    )
+    proc.environment = Self.cleanWineEnvironment(home: home, prefix: prefix, fexCache: fexCache)
     proc.standardInput = FileHandle.nullDevice
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = FileHandle.nullDevice
     return proc
   }
 
-  // Mirrors wine_in_prefix in swg.sh
-  nonisolated static func cleanWineEnvironment(home: String, prefix: String, isArm64: Bool) -> [String: String] {
+  // Mirrors wine_in_prefix in swg.sh. Only the ARM64 engine has a FEX cache.
+  nonisolated static func cleanWineEnvironment(home: String, prefix: String, fexCache: String?) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     for key in [
       "WINELOADER", "WINESERVER", "WINEDLLPATH", "DYLD_FALLBACK_LIBRARY_PATH",
       "SWG_APP_ICON", "SWG_APP_NAME", "SWG_APP_BUNDLE", "SWG_APP_BUNDLE_ID",
       "WINE_MAC_APP_ICON", "WINE_MAC_APP_NAME", "WINE_MAC_APP_BUNDLE", "WINE_MAC_APP_BUNDLE_ID",
-      "WINE_MACDRV_MOUSE_SCALE", "WINE_MAC_STEAM_OVERLAY",
+      "WINE_MACDRV_MOUSE_SCALE", "WINE_MAC_STEAM_OVERLAY", "FEX_APP_DATA_LOCATION",
     ] {
       env.removeValue(forKey: key)
     }
@@ -1070,8 +1078,9 @@ final class ServerStore {
     env["WINEPREFIX"] = prefix
     env["WINEDEBUG"] = "-all"
     env["WINEDLLOVERRIDES"] = "mscoree,mshtml,winemenubuilder.exe="
-    if isArm64 {
+    if let fexCache {
       env["FEX_HARDWARE_TSO"] = "1"
+      env["FEX_APP_DATA_LOCATION"] = fexCache
       env["WINE_COMPATDB"] = "exe=*;dxgi=wined3d"
     } else {
       // CrossOver's compatdb needs the version and name header

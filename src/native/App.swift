@@ -372,12 +372,16 @@ enum SelfTest {
   }
 
   private static func wineEnvironmentWorks() -> Bool {
-    let stale = ["WINELOADER", "SWG_APP_NAME", "WINE_MAC_APP_NAME", "WINE_MACDRV_MOUSE_SCALE", "WINE_MAC_STEAM_OVERLAY"]
+    let stale = ["WINELOADER", "SWG_APP_NAME", "WINE_MAC_APP_NAME", "WINE_MACDRV_MOUSE_SCALE",
+      "WINE_MAC_STEAM_OVERLAY", "FEX_APP_DATA_LOCATION"]
     stale.forEach { setenv($0, "stale", 1) }
     defer { stale.forEach { unsetenv($0) } }
-    let arm64 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", isArm64: true)
-    let x86 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", isArm64: false)
-    return stale.allSatisfy { arm64[$0] == nil && x86[$0] == nil }
+    let fexCache = SystemStatus.fexCache(home: "/tmp/home", serverId: "test")
+    let arm64 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", fexCache: fexCache)
+    let x86 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", fexCache: nil)
+    return stale.allSatisfy { arm64[$0] != "stale" && x86[$0] == nil }
+      && stale.filter { arm64[$0] != nil } == ["FEX_APP_DATA_LOCATION"]
+      && arm64["FEX_APP_DATA_LOCATION"] == "/tmp/home/Library/Caches/SWG on Mac/shaders/test/fex"
       && arm64["WINEPREFIX"] == "/tmp/prefix"
       && arm64["FEX_HARDWARE_TSO"] == "1"
       && arm64["WINE_COMPATDB"] == "exe=*;dxgi=wined3d"
