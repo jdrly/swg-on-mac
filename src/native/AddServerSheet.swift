@@ -5,9 +5,7 @@
 //
 // In v0.1, Isolated Wine prefix is fixed on (informational, non-toggleable) per ADR 0004.
 
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 enum AddServerMode: String, CaseIterable, Identifiable {
   case installer
@@ -31,13 +29,12 @@ enum AddServerMode: String, CaseIterable, Identifiable {
 }
 
 struct AddServerSheet: View {
-  @Bindable var store: ServerStore
-  let initialMode: AddServerMode
+  let store: ServerStore
   let initialInstallerURL: URL?
   let initialFolderURL: URL?
   @Environment(\.dismiss) private var dismiss
 
-  @State private var mode: AddServerMode = .installer
+  @State private var mode: AddServerMode
   @State private var installerURL: URL?
   @State private var isNSIS = false
   @State private var installerSizeText = ""
@@ -55,6 +52,18 @@ struct AddServerSheet: View {
   @State private var sourceError: String?
   @State private var nameError: String?
   @FocusState private var nameFocused: Bool
+
+  init(
+    store: ServerStore,
+    initialMode: AddServerMode,
+    initialInstallerURL: URL?,
+    initialFolderURL: URL?
+  ) {
+    self.store = store
+    self.initialInstallerURL = initialInstallerURL
+    self.initialFolderURL = initialFolderURL
+    _mode = State(initialValue: initialMode)
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -95,8 +104,6 @@ struct AddServerSheet: View {
     .frame(minHeight: mode == .linkFolder ? 580 : 472, maxHeight: 680)
     .background(Brand.bgRaised)
     .onAppear {
-      mode = initialMode
-      driver = .d9mt
       if let initialInstallerURL {
         applyInstaller(initialInstallerURL)
       }
@@ -168,57 +175,17 @@ struct AddServerSheet: View {
   // MARK: Source pills
 
   private var installerPill: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 10) {
-        Image(systemName: "shippingbox")
-          .font(.system(size: 15, weight: .medium))
-          .foregroundStyle(Brand.accent)
-        if let installerURL {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(installerURL.lastPathComponent)
-              .font(.mono(12, .semibold))
-              .foregroundStyle(Brand.fg)
-              .lineLimit(1)
-              .truncationMode(.middle)
-            Text(installerMetaLine)
-              .font(.system(size: 11.5))
-              .foregroundStyle(Brand.fg3)
-              .lineLimit(1)
-          }
-          .help(installerURL.path)
-        } else {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("No installer selected")
-              .font(.system(size: 12.5, weight: .medium))
-              .foregroundStyle(Brand.fg)
-            Text("Choose a Windows server installer (.exe)")
-              .font(.system(size: 11.5))
-              .foregroundStyle(Brand.fg3)
-          }
-        }
-        Spacer(minLength: 8)
-        Button(installerURL == nil ? "Choose…" : "Change…") {
-          pickInstaller()
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(Brand.accent)
-        .pointerStyle(.link)
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
-      .background(Brand.surface, in: .rect(cornerRadius: 6))
-      .overlay(
-        RoundedRectangle(cornerRadius: 6)
-          .strokeBorder(sourceError != nil ? Brand.bad : Brand.borderStrong, lineWidth: 1)
-      )
-
-      if let sourceError {
-        Text(sourceError)
-          .font(.system(size: 11.5))
-          .foregroundStyle(Brand.bad)
-      }
-    }
+    sourcePill(
+      symbol: "shippingbox",
+      url: installerURL,
+      name: installerURL?.lastPathComponent ?? "",
+      nameSize: 12,
+      detail: installerMetaLine,
+      detailSize: 11.5,
+      emptyName: "No installer selected",
+      emptyDetail: "Choose a Windows server installer (.exe)",
+      onChoose: pickInstaller
+    )
   }
 
   private var installerMetaLine: String {
@@ -229,47 +196,56 @@ struct AddServerSheet: View {
   }
 
   private var folderPill: some View {
+    let path = folderURL?.path ?? ""
+    return sourcePill(
+      symbol: "folder.badge.gearshape",
+      url: folderURL,
+      name: FolderScanner.abbreviateHome(path),
+      nameSize: 11.5,
+      detail: FolderScanner.isSWGLonMacFolder(path)
+        ? "SWGL on Mac detected. Original folder is never moved or modified."
+        : "Original folder is never moved, copied, or modified.",
+      detailSize: 11,
+      emptyName: "No folder selected",
+      emptyDetail: "Choose an existing SWG game folder or SWGL on Mac Game folder",
+      onChoose: pickFolder
+    )
+  }
+
+  private func sourcePill(
+    symbol: String,
+    url: URL?,
+    name: String,
+    nameSize: CGFloat,
+    detail: String,
+    detailSize: CGFloat,
+    emptyName: String,
+    emptyDetail: String,
+    onChoose: @escaping () -> Void
+  ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 10) {
-        Image(systemName: "folder.badge.gearshape")
+        Image(systemName: symbol)
           .font(.system(size: 15, weight: .medium))
           .foregroundStyle(Brand.accent)
-        if let folderURL {
-          let isSWGL = FolderScanner.isSWGLonMacFolder(folderURL.path)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(FolderScanner.abbreviateHome(folderURL.path))
-              .font(.mono(11.5, .semibold))
-              .foregroundStyle(Brand.fg)
-              .lineLimit(1)
-              .truncationMode(.middle)
-            Text(
-              isSWGL
-                ? "SWGL on Mac detected. Original folder is never moved or modified."
-                : "Original folder is never moved, copied, or modified."
-            )
-            .font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 2) {
+          Text(url == nil ? emptyName : name)
+            .font(url == nil ? .system(size: 12.5, weight: .medium) : .mono(nameSize, .semibold))
+            .foregroundStyle(Brand.fg)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Text(url == nil ? emptyDetail : detail)
+            .font(.system(size: url == nil ? 11.5 : detailSize))
             .foregroundStyle(Brand.fg3)
             .lineLimit(1)
-          }
-          .help(folderURL.path)
-        } else {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("No folder selected")
-              .font(.system(size: 12.5, weight: .medium))
-              .foregroundStyle(Brand.fg)
-            Text("Choose an existing SWG game folder or SWGL on Mac Game folder")
-              .font(.system(size: 11.5))
-              .foregroundStyle(Brand.fg3)
-          }
         }
+        .help(url?.path ?? "")
         Spacer(minLength: 8)
-        Button(folderURL == nil ? "Choose…" : "Change…") {
-          pickFolder()
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(Brand.accent)
-        .pointerStyle(.link)
+        Button(url == nil ? "Choose…" : "Change…", action: onChoose)
+          .buttonStyle(.plain)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(Brand.accent)
+          .pointerStyle(.link)
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 11)
@@ -325,63 +301,22 @@ struct AddServerSheet: View {
   private var executablePickers: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 10) {
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text("Server launcher")
-              .font(.system(size: 12.5, weight: .semibold))
-              .foregroundStyle(Brand.fg)
-            Spacer()
-            if folderURL != nil {
-              Button("Browse…") {
-                pickExecutableInFolder(forDirectClient: false)
-              }
-              .buttonStyle(.plain)
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(Brand.accent)
-              .pointerStyle(.link)
-            }
-          }
-          Picker("Server launcher", selection: $selectedLauncher) {
-            Text("None").tag("")
-            ForEach(allLauncherOptions, id: \.self) { rel in
-              Text(rel).tag(rel)
-            }
-          }
-          .labelsHidden()
-          .pickerStyle(.menu)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .disabled(folderURL == nil)
+        ExecutablePickerField(
+          title: "Server launcher",
+          candidates: folderCandidates,
+          selection: $selectedLauncher,
+          enabled: folderURL != nil
+        ) {
+          pickExecutableInFolder(forDirectClient: false)
         }
-        .frame(maxWidth: .infinity)
-
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text("Direct game client (optional)")
-              .font(.system(size: 12.5, weight: .semibold))
-              .foregroundStyle(Brand.fg)
-            Spacer()
-            if folderURL != nil {
-              Button("Browse…") {
-                pickExecutableInFolder(forDirectClient: true)
-              }
-              .buttonStyle(.plain)
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(Brand.accent)
-              .pointerStyle(.link)
-            }
-          }
-          Picker("Direct game client", selection: $selectedDirectClient) {
-            Text("None").tag("")
-            ForEach(allDirectClientOptions, id: \.self) { rel in
-              Text(rel).tag(rel)
-            }
-          }
-          .labelsHidden()
-          .pickerStyle(.menu)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .disabled(folderURL == nil)
+        ExecutablePickerField(
+          title: "Direct game client (optional)",
+          candidates: folderCandidates,
+          selection: $selectedDirectClient,
+          enabled: folderURL != nil
+        ) {
+          pickExecutableInFolder(forDirectClient: true)
         }
-        .frame(maxWidth: .infinity)
       }
 
       if !selectedDirectClient.isEmpty {
@@ -393,22 +328,6 @@ struct AddServerSheet: View {
         .toggleStyle(.checkbox)
       }
     }
-  }
-
-  private var allLauncherOptions: [String] {
-    var set = folderCandidates
-    if !selectedLauncher.isEmpty, !set.contains(selectedLauncher) {
-      set.append(selectedLauncher)
-    }
-    return set.sorted()
-  }
-
-  private var allDirectClientOptions: [String] {
-    var set = folderCandidates
-    if !selectedDirectClient.isEmpty, !set.contains(selectedDirectClient) {
-      set.append(selectedDirectClient)
-    }
-    return set.sorted()
   }
 
   // MARK: Graphics driver cards
@@ -519,55 +438,31 @@ struct AddServerSheet: View {
   // MARK: File pickers & submission
 
   private func pickInstaller() {
-    let panel = NSOpenPanel()
-    panel.title = "Choose Server Installer (.exe)"
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    if let exe = UTType(filenameExtension: "exe") {
-      panel.allowedContentTypes = [exe]
-    }
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = FilePicker.chooseExecutable(title: "Choose Server Installer (.exe)") {
       applyInstaller(url)
     }
   }
 
   private func pickFolder() {
-    let panel = NSOpenPanel()
-    panel.title = "Link Existing Folder"
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = FilePicker.chooseFolder(title: "Link Existing Folder") {
       applyFolder(url)
     }
   }
 
   private func pickExecutableInFolder(forDirectClient: Bool) {
-    guard let folderURL else { return }
-    let panel = NSOpenPanel()
-    panel.title = forDirectClient ? "Choose Direct Game Client (.exe)" : "Choose Server Launcher (.exe)"
-    panel.directoryURL = folderURL
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    if let exe = UTType(filenameExtension: "exe") {
-      panel.allowedContentTypes = [exe]
+    guard let folderURL, let picked = FilePicker.chooseExecutable(
+      title: forDirectClient ? "Choose Direct Game Client (.exe)" : "Choose Server Launcher (.exe)",
+      in: folderURL
+    ) else { return }
+    guard let rel = FolderScanner.relativePath(of: picked, in: folderURL) else {
+      sourceError = "Choose an executable inside the selected game folder."
+      return
     }
-    if panel.runModal() == .OK, let picked = panel.url {
-      let root = folderURL.standardizedFileURL.path
-      let full = picked.standardizedFileURL.path
-      guard full.hasPrefix(root + "/") else {
-        sourceError = "Choose an executable inside the selected game folder."
-        return
-      }
-      sourceError = nil
-      let rel = String(full.dropFirst(root.count + 1))
-      if forDirectClient {
-        selectedDirectClient = rel
-      } else {
-        selectedLauncher = rel
-      }
+    sourceError = nil
+    if forDirectClient {
+      selectedDirectClient = rel
+    } else {
+      selectedLauncher = rel
     }
   }
 
@@ -590,10 +485,10 @@ struct AddServerSheet: View {
     sourceError = nil
     let scanned = FolderScanner.scanExecutables(in: url)
     folderCandidates = scanned
-    let detected = FolderScanner.autoDetect(in: scanned)
-    selectedLauncher = detected.launcher ?? (scanned.count == 1 ? scanned[0] : "")
-    selectedDirectClient = detected.directClient ?? ""
-    launchDirectByDefault = false
+    let suggested = FolderScanner.suggestedExecutables(in: scanned)
+    selectedLauncher = suggested.launcher
+    selectedDirectClient = suggested.directClient
+    launchDirectByDefault = suggested.launcher.isEmpty && !suggested.directClient.isEmpty
     applySuggestedName(FolderScanner.suggestedServerName(forFolder: url.path))
   }
 

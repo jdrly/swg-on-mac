@@ -23,7 +23,7 @@ enum NumberRow {
     let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
     let typed: [String] = data.withUnsafeBytes { bytes in
       guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return [] }
-      return keyCodes.map { code in
+      return keyCodes.compactMap { code -> String? in
         var deadKeys: UInt32 = 0
         var length = 0
         var chars = [UniChar](repeating: 0, count: 4)
@@ -31,7 +31,7 @@ enum NumberRow {
           layout, code, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
           OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeys, chars.count, &length, &chars
         )
-        return status == noErr ? String(utf16CodeUnits: chars, count: length) : ""
+        return status == noErr && length > 0 ? String(utf16CodeUnits: chars, count: length) : nil
       }
     }
     guard typed.count == keyCodes.count, typed.joined() != "1234567890" else { return nil }
@@ -74,25 +74,27 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
   static let selectedPaneKey = "swgSettingsPane"
 
-  @Bindable var store: ServerStore
+  let store: ServerStore
   let updates: Updates
   let logs: LogCollector
 
   @AppStorage(Self.selectedPaneKey) private var selectedPane: SettingsPane = .graphics
   @FocusState private var sidebarFocused: Bool
-  @State private var pendingReset: ResetConfirmation?
-
-  struct ResetConfirmation: Identifiable {
-    let id = UUID()
-    let server: ServerInstance
-    let driveCItems: [String]
-  }
+  @State private var pendingReset: ResetPrefixRequest?
+  @State private var showLogSheet = false
 
   var body: some View {
     NavigationSplitView {
       List(
         SettingsPane.allCases,
-        selection: Binding(get: { selectedPane }, set: { if let p = $0 { selectedPane = p } })
+        selection: Binding(
+          get: { selectedPane },
+          set: {
+            guard let pane = $0, pane != selectedPane else { return }
+            selectedPane = pane
+            clearMessages()
+          }
+        )
       ) { pane in
         Label(pane.title, systemImage: pane.symbol)
       }
@@ -124,6 +126,7 @@ struct SettingsView: View {
         }
       }
       .formStyle(.grouped)
+      .safeAreaInset(edge: .bottom, spacing: 0) { operationStatus }
       .navigationTitle(selectedPane.title)
       .toolbar {
         if selectedPane.isPerServer && !store.servers.isEmpty {
@@ -146,54 +149,59 @@ struct SettingsView: View {
     }
     .frame(minWidth: 680, minHeight: 460)
     .onAppear {
-      store.refresh()
+      clearMessages()
+      refreshWhenIdle()
       sidebarFocused = true
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      store.refresh()
+      refreshWhenIdle()
     }
-    .alert(
-      "Reset Wine Prefix for \(pendingReset?.server.displayName ?? "Server")?",
-      isPresented: Binding(get: { pendingReset != nil }, set: { if !$0 { pendingReset = nil } }),
-      presenting: pendingReset
-    ) { req in
-      if !req.driveCItems.isEmpty && req.server.source == .installer {
-        Button("Preserve Files & Reset", role: .destructive) {
-          pendingReset = nil
-          store.resetPrefix(serverId: req.server.id, preserveDriveC: true)
-        }
-      }
-      Button("Reset Prefix", role: .destructive) {
-        pendingReset = nil
-        store.resetPrefix(serverId: req.server.id, preserveDriveC: false)
-      }
-      Button("Cancel", role: .cancel) { pendingReset = nil }
-    } message: { req in
-      if req.driveCItems.isEmpty {
-        Text(
-          "Rebuilds this server's isolated Wine prefix and D3DX setup while keeping all game files and settings."
-        )
-      } else {
-        let preview = req.driveCItems.prefix(4).joined(separator: "\n")
-        Text(
-          "Files or launchers were found inside prefix/drive_c/ and will be removed:\n\(preview)\n\n"
-            + (req.server.source == .installer
-              ? "Choose Preserve Files & Reset to move them into your managed game folder first."
-              : "Move any files you want to keep out of drive_c/ before resetting.")
-        )
-      }
+    .sheet(isPresented: $showLogSheet) {
+      LogSheet(store: store)
     }
+    .resetWinePrefixAlert(store: store, request: $pendingReset)
+    .onChange(of: store.closeSheets) { _, _ in
+      showLogSheet = false
+      pendingReset = nil
+    }
+    .tracksSheets(store: store, window: "settings", open: showLogSheet || pendingReset != nil)
+  }
+
+  private func refreshWhenIdle() {
+    if !store.isBusy && !store.savingSetting { store.refresh() }
+  }
+
+  private func clearMessages() {
+    store.utilityMessage = nil
+    store.settingError = nil
   }
 
   private var serverScopeBinding: Binding<String> {
     Binding(
-      get: { store.settingsServer?.id ?? store.servers.first?.id ?? "" },
+      get: { store.settingsServer?.id ?? "" },
       set: { newId in
         store.settingsServerId = newId
-        store.utilityMessage = nil
-        store.settingError = nil
+        clearMessages()
       }
     )
+  }
+
+  // Per-server controls are disabled while an operation runs, so every per-server pane shows why.
+  @ViewBuilder private var operationStatus: some View {
+    if selectedPane.isPerServer, case .working(let kind) = store.phase {
+      OperationProgressCard(store: store, kind: kind, onShowLog: { showLogSheet = true })
+        .padding(16)
+    } else if selectedPane == .troubleshooting, resetFinished {
+      OperationFeedbackBanner(store: store, onShowLog: { showLogSheet = true })
+        .padding(16)
+    }
+  }
+
+  private var resetFinished: Bool {
+    switch store.phase {
+    case .succeeded(.resetPrefix, _), .failed(.resetPrefix, _): true
+    default: false
+    }
   }
 
   // MARK: Per-server panes
@@ -218,7 +226,9 @@ struct SettingsView: View {
   @ViewBuilder private func graphicsSections(for server: ServerInstance) -> some View {
     Section {
       if store.status.mullionSupported {
-        Picker(selection: driverBinding(for: server)) {
+        Picker(
+          selection: settingBinding(server, key: "driver", value: server.driver) { $0.rawValue }
+        ) {
           ForEach(GraphicsDriver.allCases) { drv in
             Text(drv.displayName).tag(drv)
           }
@@ -226,20 +236,17 @@ struct SettingsView: View {
           Text("Graphics Driver")
           Text(server.driver.settingsDescription)
         }
-      } else if server.driver == .mullion {
-        // Server was configured for Mullion on a newer macOS; allow switching back to d9mt.
-        LabeledContent {
-          Button("Switch to DirectX 9 (d9mt)") {
-            store.setServerSetting(serverId: server.id, key: "driver", value: GraphicsDriver.d9mt.rawValue)
-          }
-        } label: {
-          Text("Graphics Driver")
-          Text("DirectX 12 (Mullion) requires macOS 26.4 or later (this Mac runs \(store.status.macosVersion)).")
-        }
       } else {
         LabeledContent {
-          Text("DirectX 9 (d9mt)")
-            .foregroundStyle(.secondary)
+          if server.driver == .mullion {
+            // Server was configured for Mullion on a newer macOS; allow switching back to d9mt.
+            Button("Switch to DirectX 9 (d9mt)") {
+              save(server, key: "driver", value: GraphicsDriver.d9mt.rawValue)
+            }
+          } else {
+            Text("DirectX 9 (d9mt)")
+              .foregroundStyle(.secondary)
+          }
         } label: {
           Text("Graphics Driver")
           Text("DirectX 12 (Mullion) requires macOS 26.4 or later (this Mac runs \(store.status.macosVersion)).")
@@ -259,7 +266,13 @@ struct SettingsView: View {
 
     Section {
       if server.driver == .d9mt {
-        Picker(selection: vramBinding(for: server)) {
+        Picker(
+          selection: settingBinding(
+            server,
+            key: "graphics.d9mt.videoMemoryProfile",
+            value: server.settings.graphics.d9mt.videoMemoryProfile
+          ) { $0.rawValue }
+        ) {
           ForEach(VideoMemoryProfile.allCases) { profile in
             Text(profile.title).tag(profile)
           }
@@ -267,25 +280,24 @@ struct SettingsView: View {
           Text("Video Memory Profile")
           Text("Automatic picks by Mac memory (8 GB Low, 16 GB Medium, 24 GB High, more Ultra).")
         }
+      }
 
-        Picker(selection: fpsBinding(for: server)) {
-          ForEach(ServerStore.fpsLimits, id: \.0) { limit, label in
-            Text(label).tag(limit)
-          }
-        } label: {
-          Text("Frame Rate Limit")
-          Text("Caps the frame rate to lower heat and fan noise. Off uses the display refresh rate.")
+      Picker(
+        selection: settingBinding(
+          server,
+          key: "graphics.frameRateLimit",
+          value: server.settings.graphics.frameRateLimit
+        ) { String($0) }
+      ) {
+        ForEach(ServerStore.fpsLimits, id: \.0) { limit, label in
+          Text(label).tag(limit)
         }
-      } else {
-        Picker(selection: fpsBinding(for: server)) {
-          ForEach(ServerStore.fpsLimits, id: \.0) { limit, label in
-            Text(label).tag(limit)
-          }
-        } label: {
-          Text("Frame Rate Limit")
-          Text("Caps the frame rate to lower heat and fan noise. Off uses the display refresh rate.")
-        }
+      } label: {
+        Text("Frame Rate Limit")
+        Text("Caps the frame rate to lower heat and fan noise. Off uses the display refresh rate.")
+      }
 
+      if server.driver == .mullion {
         Toggle(
           isOn: boolBinding(
             server: server,
@@ -323,7 +335,13 @@ struct SettingsView: View {
         Text("Shows Apple's frame rate overlay. Press Shift+F9 to toggle it, or Shift+F12 for HUD settings.")
       }
 
-      Picker(selection: hudPosBinding(for: server)) {
+      Picker(
+        selection: settingBinding(
+          server,
+          key: "game.metalHudPosition",
+          value: server.settings.game.metalHudPosition
+        ) { $0.rawValue }
+      ) {
         ForEach(MetalHudPosition.allCases) { pos in
           Text(pos.title).tag(pos)
         }
@@ -360,13 +378,17 @@ struct SettingsView: View {
   }
 
   @ViewBuilder private func mouseSections(for server: ServerInstance) -> some View {
+    let current = server.settings.mouse.mouseLookSpeed
+    let nearest = ServerStore.mouseSpeeds.min(by: { abs($0 - current) < abs($1 - current) }) ?? 1.0
     Section {
       Toggle(isOn: boolBinding(server: server, key: "mouse.rawMouseLook", value: server.settings.mouse.rawMouseLook)) {
         Text("Raw mouse-look")
         Text("While turning the camera, delivers mouse moves straight from the device and freezes the macOS pointer.")
       }
 
-      Picker(selection: mouseSpeedBinding(for: server)) {
+      Picker(
+        selection: settingBinding(server, key: "mouse.mouseLookSpeed", value: nearest) { String($0) }
+      ) {
         ForEach(ServerStore.mouseSpeeds, id: \.self) { speed in
           Text(Self.formatSpeedLabel(speed)).tag(speed)
         }
@@ -427,8 +449,7 @@ struct SettingsView: View {
 
       LabeledContent {
         Button("Reset Prefix…") {
-          let items = FolderScanner.inspectDriveC(server: server, appSupport: store.status.appSupport)
-          pendingReset = ResetConfirmation(server: server, driveCItems: items)
+          pendingReset = ResetPrefixRequest(server: server, appSupport: store.status.appSupport)
         }
         .disabled(store.isPlaying(serverId: server.id))
         .help(
@@ -481,17 +502,21 @@ struct SettingsView: View {
 
   @ViewBuilder private func paneNotes(for pane: SettingsPane, server: ServerInstance?) -> some View {
     let showFootnote = pane.isPerServer && pane != .troubleshooting && server != nil
-    if store.settingError != nil || store.utilityMessage != nil || showFootnote {
+    let utilityMessage = pane == .troubleshooting ? store.utilityMessage : nil
+    if store.settingError != nil || utilityMessage != nil || showFootnote {
       Section {
       } footer: {
         VStack(alignment: .leading, spacing: 8) {
           if let error = store.settingError {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-              .foregroundStyle(.orange)
+            dismissible {
+              Label(error, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            }
           }
-          if let note = store.utilityMessage {
-            Label(note, systemImage: "checkmark.circle")
-              .foregroundStyle(.secondary)
+          if let utilityMessage {
+            dismissible {
+              Label(utilityMessage, systemImage: "checkmark.circle")
+            }
           }
           if showFootnote, let server {
             Label(
@@ -507,56 +532,35 @@ struct SettingsView: View {
     }
   }
 
+  private func dismissible(@ViewBuilder _ message: () -> some View) -> some View {
+    HStack(spacing: 8) {
+      message()
+      Button(action: clearMessages) {
+        Image(systemName: "xmark")
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Dismiss")
+    }
+  }
+
   // MARK: Bindings routed to swg.sh server-set
 
+  private func save(_ server: ServerInstance, key: String, value: String) {
+    store.utilityMessage = nil
+    store.setServerSetting(serverId: server.id, key: key, value: value)
+  }
+
+  private func settingBinding<Value>(
+    _ server: ServerInstance,
+    key: String,
+    value: Value,
+    encode: @escaping (Value) -> String
+  ) -> Binding<Value> {
+    Binding(get: { value }, set: { save(server, key: key, value: encode($0)) })
+  }
+
   private func boolBinding(server: ServerInstance, key: String, value: Bool) -> Binding<Bool> {
-    Binding(
-      get: { value },
-      set: { store.setServerSetting(serverId: server.id, key: key, value: $0 ? "true" : "false") }
-    )
-  }
-
-  private func driverBinding(for server: ServerInstance) -> Binding<GraphicsDriver> {
-    Binding(
-      get: { server.driver },
-      set: { store.setServerSetting(serverId: server.id, key: "driver", value: $0.rawValue) }
-    )
-  }
-
-  private func vramBinding(for server: ServerInstance) -> Binding<VideoMemoryProfile> {
-    Binding(
-      get: { server.settings.graphics.d9mt.videoMemoryProfile },
-      set: { store.setServerSetting(serverId: server.id, key: "graphics.d9mt.videoMemoryProfile", value: $0.rawValue) }
-    )
-  }
-
-  private func fpsBinding(for server: ServerInstance) -> Binding<Int> {
-    Binding(
-      get: { server.settings.graphics.frameRateLimit },
-      set: { store.setServerSetting(serverId: server.id, key: "graphics.frameRateLimit", value: String($0)) }
-    )
-  }
-
-  private func hudPosBinding(for server: ServerInstance) -> Binding<MetalHudPosition> {
-    Binding(
-      get: { server.settings.game.metalHudPosition },
-      set: { store.setServerSetting(serverId: server.id, key: "game.metalHudPosition", value: $0.rawValue) }
-    )
-  }
-
-  private func mouseSpeedBinding(for server: ServerInstance) -> Binding<Double> {
-    Binding(
-      get: {
-        let cur = server.settings.mouse.mouseLookSpeed
-        return ServerStore.mouseSpeeds.min(by: { abs($0 - cur) < abs($1 - cur) }) ?? 1.0
-      },
-      set: { store.setServerSetting(serverId: server.id, key: "mouse.mouseLookSpeed", value: Self.formatSpeedValue($0)) }
-    )
-  }
-
-  private static func formatSpeedValue(_ speed: Double) -> String {
-    if speed.rounded() == speed { return String(format: "%.1f", speed) }
-    return String(format: "%g", speed)
+    settingBinding(server, key: key, value: value) { String($0) }
   }
 
   private static func formatSpeedLabel(_ speed: Double) -> String {
@@ -565,11 +569,14 @@ struct SettingsView: View {
   }
 }
 
-// Bottom of the Settings sidebar: small SWG ON MAC wordmark + version.
+// Bottom of the Settings sidebar: small SWG ON MAC wordmark + app and graphics driver versions.
 private struct SidebarBrand: View {
-  private var version: String {
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-  }
+  private static let versions: String = {
+    let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    let drivers = AppActions.componentVersions().components(separatedBy: " · ")
+      .filter { $0.hasPrefix("d9mt ") || $0.hasPrefix("Mullion ") }
+    return ([app] + drivers).joined(separator: " · ")
+  }()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -586,16 +593,13 @@ private struct SidebarBrand: View {
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("SWG on Mac")
-      Text(
-        ([version] + [AppActions.componentVersions().components(separatedBy: " · ").first ?? ""])
-          .filter { !$0.isEmpty }
-          .joined(separator: " · ")
-      )
-      .font(.mono(9, .medium))
-      .tracking(0.6)
-      .foregroundStyle(Brand.fg3)
-      .textSelection(.enabled)
-      .lineLimit(1)
+      Text(Self.versions)
+        .font(.mono(9, .medium))
+        .tracking(0.6)
+        .foregroundStyle(Brand.fg3)
+        .textSelection(.enabled)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.horizontal, 18)
     .padding(.bottom, 14)
