@@ -1,5 +1,5 @@
 #!/bin/bash
-# SWG on Mac Wine wrapper (SWG_ON_MAC_WRAPPER v1)
+# SWG on Mac Wine wrapper
 #
 # Launches a server instance's Windows installer, server launcher, or direct game
 # client under SWG on Mac's Wine engine and that server's isolated prefix.
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 RES="$(cd "$(dirname "$0")" && pwd)"
-ENV_FILE="${SWG_ENV_FILE:-}"
+ENV_FILE=""
 MODE="launcher"
 WORK_DIR=""
 STATE_CACHE_SEED_FILE="SwgClient_r.exe.d9mtstate"
@@ -54,6 +54,8 @@ esac
 
 [ $# -ge 1 ] || { echo "usage: wine-wrapper.sh --env <file> [--mode launcher|game|installer] [--cwd <dir>] [--] <program> [args...]" >&2; exit 2; }
 [ -n "$ENV_FILE" ] && [ -f "$ENV_FILE" ] || { echo "wine-wrapper: missing env file: ${ENV_FILE:-<none>}" >&2; exit 1; }
+# "." looks up a name without a slash in $PATH
+case "$ENV_FILE" in */*) ;; *) ENV_FILE="./$ENV_FILE" ;; esac
 
 # Preserve caller-provided WINEMSYNC and sandbox overrides before sourcing runtime/env
 ORIG_MSYNC="${WINEMSYNC:-}"
@@ -61,6 +63,7 @@ ORIG_ROOT="${SWG_ON_MAC_ROOT:-}"
 ORIG_MACOS_VER="${SWG_ON_MAC_MACOS_VERSION:-}"
 
 set -a
+# shellcheck source=/dev/null
 . "$ENV_FILE"
 set +a
 
@@ -77,7 +80,12 @@ fi
 
 # Sandbox home isolation (ADR 0004): Wine must never touch the real $HOME
 if [ -n "${SWG_ON_MAC_ROOT:-}" ]; then
-  SWG_HOME="${SWG_HOME:-$SWG_ON_MAC_ROOT/home}"
+  case "$SWG_ON_MAC_ROOT" in
+    /*) ;;
+    *) echo "wine-wrapper: SWG_ON_MAC_ROOT must be an absolute POSIX path" >&2; exit 2 ;;
+  esac
+  [ ! -d "$SWG_ON_MAC_ROOT" ] || SWG_ON_MAC_ROOT="$(cd "$SWG_ON_MAC_ROOT" && pwd -P)"
+  export SWG_HOME="$SWG_ON_MAC_ROOT/home"
   export HOME="$SWG_HOME"
 fi
 
@@ -110,8 +118,8 @@ mullion_supported() {
   IFS=. read -r maj min _ <<EOF
 $v
 EOF
-  case "${maj:-}" in ''|*[!0-9]*) maj=0 ;; esac
-  case "${min:-}" in ''|*[!0-9]*) min=0 ;; esac
+  maj="${maj:-0}"
+  min="${min:-0}"
   [ "$maj" -gt 26 ] || { [ "$maj" -eq 26 ] && [ "$min" -ge 4 ]; }
 }
 
@@ -122,7 +130,8 @@ if [ "${SWG_DRIVER:-d9mt}" = "mullion" ] && ! mullion_supported; then
 fi
 
 # Clean loader variables inherited from any parent Wine/app process
-unset WINELOADER WINELOADERNOEXEC WINEPRELOADRESERVE WINEPRELOADERDUMMYVAR WINESERVERSOCKET WINEDLLPATH
+unset WINELOADER WINELOADERNOEXEC WINEPRELOADRESERVE WINEPRELOADERDUMMYVAR WINESERVER WINESERVERSOCKET \
+  WINEDLLPATH DYLD_FALLBACK_LIBRARY_PATH
 export WINEPREFIX="$SWG_PREFIX"
 export WINEMSYNC="${WINEMSYNC:-1}"
 export WINEDEBUG="${WINEDEBUG:--all}"
@@ -146,7 +155,7 @@ case "${SWG_DRIVER:-d9mt}" in
       done
     fi
     case "${SWG_FPS_LIMIT:-0}" in
-      0|off|"") unset D9MT_FPS_CAP ;;
+      0) unset D9MT_FPS_CAP ;;
       *) export D9MT_FPS_CAP="$SWG_FPS_LIMIT" ;;
     esac
     ;;
@@ -167,7 +176,7 @@ if [ "${SWG_NATIVE_FULLSCREEN:-0}" = "1" ]; then
   export WINEDEBUG="${WINEDEBUG:--all},warn+nativefs"
 fi
 
-# Resolve helper directory (app bundle Resources/helpers or sibling build output)
+# Resolve helper directory (SWG_HELPERS_DIR, else helpers beside this script)
 HELPERS_DIR="${SWG_HELPERS_DIR:-$RES/helpers}"
 HOLD_LAUNCHER=""
 SETSID_EXEC=""
@@ -185,7 +194,7 @@ start_wine_session() {
   fi
   if [ -x "$SWG_ENGINE/bin/wineserver" ]; then
     if [ -n "$SETSID_EXEC" ]; then
-      ( exec "$SETSID_EXEC" "$SWG_ENGINE/bin/wineserver" -p10 ) </dev/null >/dev/null 2>>"$LOG_DIR/wineserver.log" || true
+      "$SETSID_EXEC" "$SWG_ENGINE/bin/wineserver" -p10 </dev/null >/dev/null 2>>"$LOG_DIR/wineserver.log" || true
     else
       "$SWG_ENGINE/bin/wineserver" -p10 </dev/null >/dev/null 2>>"$LOG_DIR/wineserver.log" || true
     fi
@@ -220,7 +229,6 @@ session_settings() {
     else { gsub(/[^A-Za-z0-9,.;:_+=-]/, "", v); v = substr(v, 1, 80) }
     printf " %s=%s", n, v
   }'
-  printf '\n'
 }
 
 # Resolve engine loader for macOS Game Mode linking (engine-agnostic: ADR 0003)
@@ -230,13 +238,11 @@ engine_loader_path() {
     echo "$SWG_ENGINE/bin/wine-preloader"
   elif [ -f "$SWG_ENGINE/lib/wine/${arch}-unix/wine" ]; then
     echo "$SWG_ENGINE/lib/wine/${arch}-unix/wine"
-  elif [ -f "$SWG_ENGINE/lib/wine/x86_64-unix/wine" ]; then
-    echo "$SWG_ENGINE/lib/wine/x86_64-unix/wine"
-  elif [ -f "$SWG_ENGINE/lib/wine/aarch64-unix/wine" ]; then
-    echo "$SWG_ENGINE/lib/wine/aarch64-unix/wine"
-  else
-    echo ""
   fi
+}
+
+gamemode_log() {
+  { date '+%Y-%m-%d %H:%M:%S'; echo "$1"; } >>"$LOG_DIR/gamemode.log"
 }
 
 setup_gamemode() {
@@ -246,29 +252,37 @@ setup_gamemode() {
   local gm_exe_name="${SWG_GAMEMODE_EXE:-SWGGame}"
   local gm_exe="$SWG_GAMEMODE_APP/Contents/MacOS/$gm_exe_name"
   local ntdll="$SWG_GAMEMODE_APP/Contents/MacOS/ntdll.so"
-  local loader gm_m gm_dir user_tmp prog_base
+  local loader gm_id gm_m gm_dir user_tmp prog_base
 
   loader="$(engine_loader_path)"
-  if [ -z "$loader" ] || ! cmp -s "$loader" "$gm_exe" 2>/dev/null; then
-    { date '+%Y-%m-%d %H:%M:%S'; echo "game mode skipped: $gm_exe missing or differs from ${loader:-<none>}"; } >>"$LOG_DIR/gamemode.log"
+  if [ -z "$loader" ] || [ ! -x "$gm_exe" ] || ! cmp -s "$loader" "$gm_exe" 2>/dev/null; then
+    gamemode_log "game mode skipped: $gm_exe missing, not executable or differs from ${loader:-<none>}"
     return 0
   fi
   # A link from an earlier start may stay: Wine uses it only while WINEDLLPATH is set
   if [ ! -L "$ntdll" ] || [ ! -f "$ntdll" ] || [ ! -r "$ntdll" ]; then
-    { date '+%Y-%m-%d %H:%M:%S'; echo "game mode skipped: $ntdll is missing or leads to no readable file"; } >>"$LOG_DIR/gamemode.log"
+    gamemode_log "game mode skipped: $ntdll is missing or leads to no readable file"
     return 0
   fi
 
   user_tmp="${SWG_USER_TMP:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || printf '%s/' "${TMPDIR:-/tmp}")}"
   case "$user_tmp" in */) ;; *) user_tmp="$user_tmp/" ;; esac
+  # GNU stat, when it comes first in PATH, takes -f for something else and prints other text
+  gm_id="$(stat -f '%i-%z' "$loader" 2>/dev/null || true)"
   gm_m="$(stat -f '%Fm' "$loader" 2>/dev/null || true)"
-  [ -n "$gm_m" ] || return 0
-  gm_dir="${user_tmp}winetemp-$(stat -f '%i-%z' "$loader")-${gm_m%.*}-$((10#${gm_m#*.}))"
-  if mkdir -p -m 700 "$gm_dir" && ln -sfn "$gm_exe" "$gm_dir/wine" 2>>"$LOG_DIR/gamemode.log"; then
-    export WINEDLLPATH="$SWG_ENGINE/lib/wine"
-    prog_base="${1##*[/\\]}"
-    { date '+%Y-%m-%d %H:%M:%S'; echo "game mode: $gm_dir/wine -> $gm_exe (target: $prog_base)"; } >>"$LOG_DIR/gamemode.log"
+  if ! [[ $gm_id =~ ^[0-9]+-[0-9]+$ && $gm_m =~ ^[0-9]+\.[0-9]+$ ]]; then
+    gamemode_log "game mode skipped: stat can't read the inode, size and time of $loader"
+    return 0
   fi
+  gm_dir="${user_tmp}winetemp-$gm_id-${gm_m%.*}-$((10#${gm_m#*.}))"
+  # shellcheck disable=SC2174 # only winetemp-* needs mode 700: the temporary folder it is in exists
+  if ! { mkdir -p -m 700 "$gm_dir" && ln -sfn "$gm_exe" "$gm_dir/wine"; } 2>>"$LOG_DIR/gamemode.log"; then
+    gamemode_log "game mode skipped: can't link $gm_dir/wine to $gm_exe"
+    return 0
+  fi
+  export WINEDLLPATH="$SWG_ENGINE/lib/wine"
+  prog_base="${1##*[/\\]}"
+  gamemode_log "game mode: $gm_dir/wine -> $gm_exe (target: $prog_base)"
 }
 
 # The icon and name in the Dock, Cmd+Tab and the menu bar, for the app's Mac driver
@@ -283,7 +297,7 @@ export_app_identity() {
   if [ -n "$bundle" ] && [ -d "$bundle" ] && [ -n "${SWG_GAMEMODE_ID:-}" ]; then
     export SWG_APP_BUNDLE="$bundle" SWG_APP_BUNDLE_ID="$SWG_GAMEMODE_ID"
   fi
-  for icon in "$bundle/Contents/Resources/app.icns" "$RES/AppIcon.icns"; do
+  for icon in ${bundle:+"$bundle/Contents/Resources/app.icns"} "$RES/AppIcon.icns"; do
     if [ -s "$icon" ] && [ -r "$icon" ]; then
       export SWG_APP_ICON="$icon"
       return 0
@@ -295,13 +309,22 @@ start_wine_session
 setup_gamemode "$1"
 export_app_identity
 
+# One NAME=value line per variable, a line break in a value (WINE_COMPATDB has one) as \n
+effective_env() {
+  local n v nl=$'\n'
+  for n in $(compgen -e | LC_ALL=C grep -E '^(WINE|DYLD_|SWG_|DXVK_|MTL_|D9MT_|MULLION_|ROSETTA_|LANG$|LC_)' | LC_ALL=C sort); do
+    v="${!n}"
+    printf '%s=%s\n' "$n" "${v//$nl/\\n}"
+  done
+}
+
 # Record effective Wine/driver environment (never command-line arguments)
 {
   date '+%Y-%m-%d %H:%M:%S'
   echo "server_id=${SWG_SERVER_ID:-unknown}"
   echo "mode=$MODE"
   echo "target=${1##*[/\\]}"
-  env | LC_ALL=C grep -E '^(WINE|DYLD_|SWG_|DXVK_|MTL_|D9MT_|MULLION_|ROSETTA_|LANG=|LC_)' | LC_ALL=C sort
+  effective_env
 } >"$LOG_DIR/effective-env.txt"
 
 rotate_wine_log
