@@ -73,35 +73,22 @@ fi
 
 # Discover account names from server game folders solely to redact them (files themselves are NEVER copied)
 discover_accounts() {
-  local sdir gpath cfg ini
-  if [ -n "$ROOT" ] && [ -n "${SWG_COLLECT_ACCOUNTS:-}" ]; then
-    printf '%s\n' "$SWG_COLLECT_ACCOUNTS"
-  fi
+  local sdir gpath f
   [ -d "$SERVERS_DIR" ] || return 0
   for sdir in "$SERVERS_DIR"/*; do
     [ -d "$sdir" ] || continue
     for gpath in "$sdir/game" "$sdir/prefix/dosdevices/s:"; do
-      [ -d "$gpath" ] || continue
-      cfg="$gpath/legends.cfg"
-      if [ -f "$cfg" ]; then
-        awk '{ sub(/\r$/, "") } /^[ \t]*loginClientID[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); print }' "$cfg" 2>/dev/null || true
-      fi
-      ini="$gpath/launchersettings.ini"
-      if [ -f "$ini" ]; then
-        awk '{ sub(/\r$/, "") } /^[ \t]*(username|accountname)[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); print }' "$ini" 2>/dev/null || true
-      fi
+      for f in "$gpath/legends.cfg" "$gpath/launchersettings.ini"; do
+        [ -f "$f" ] || continue
+        LC_ALL=C awk 'tolower($0) ~ /^[ \t]*(loginclientid|username|accountname)[ \t]*=/ {
+          sub(/^[^=]*=[ \t"\047]*/, ""); sub(/[ \t\r"\047]+$/, ""); print
+        }' "$f" 2>/dev/null || true
+      done
     done
   done
 }
 
-accounts="$(discover_accounts | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort -u)"
-accounts_file="$work/accounts"
-printf '%s\n' "$accounts" | awk 'length($0) >= 2' >"$accounts_file"
-
-# Hostnames and literal sensitive names (longest first; 2-3 char names matched as whole words)
-literals="$work/literals"
-literals_short="$work/literals-short"
-{
+host_names() {
   if [ -n "$ROOT" ] && [ -n "${SWG_COLLECT_HOSTNAMES:-}" ]; then
     printf '%s\n' "$SWG_COLLECT_HOSTNAMES"
   else
@@ -113,30 +100,42 @@ literals_short="$work/literals-short"
     hostname -s 2>/dev/null || true
     hostname 2>/dev/null || true
   fi
-} | tr -d '\r' | LC_ALL=C awk '
+}
+
+# Names to redact, one "<1: whole words only, 0: anywhere><tab><placeholder><tab><name>" a line. The
+# longest come first: after "alice", "alice-alt" would keep its "-alt".
+identities="$work/identities"
+{
+  host_names | tr -d '\r' | LC_ALL=C awk '
   { l = tolower($0); sub(/\.local$/, "", l); gsub(/-/, " ", l) }
   length($0) >= 2 &&
   l !~ /^(mac|imac|macbook|macbook air|macbook pro|mac mini|mac studio|mac pro|localhost)( [0-9]+)?$/ &&
   l !~ /^(admin|user|users|test|game|wine|guest|root|home|apple|swg|shared|crossover|ubuntu|linux)$/ {
-    print length($0) "\t" $0
-  }' | LC_ALL=C sort -rn | cut -f2- | uniq >"$work/names"
-awk 'length($0) >= 4' "$work/names" >"$literals"
-awk 'length($0) < 4' "$work/names" >"$literals_short"
+    print length($0) "\t" (length($0) < 4) "\tNAME\t" $0
+  }'
+  SWG_USER="$USER_NAME" SWG_NAME="$FULL_NAME" LC_ALL=C awk 'BEGIN {
+    split("admin user users mac test game wine java guest root home apple swg shared crossover ubuntu", w, " ")
+    for (i in w) common[w[i]] = 1
+    u = ENVIRON["SWG_USER"]; fn = ENVIRON["SWG_NAME"]
+    if (length(u) >= 2 && !(tolower(u) in common)) print length(u) "\t1\tUSER\t" u
+    if (length(fn) >= 3) print length(fn) "\t1\tNAME\t" fn
+  }'
+  discover_accounts | LC_ALL=C awk 'length($0) >= 2 { print length($0) "\t1\tACCOUNT\t" $0 }'
+} | LC_ALL=C sort -rn | cut -f2- | uniq >"$identities"
 
 redact() {
   SWG_HOME_PATH="$HOME" \
   SWG_ROOT_HOME="$H" \
   SWG_USER="$USER_NAME" \
-  SWG_NAME="$FULL_NAME" \
-  SWG_ACCOUNTS="$accounts" \
-  LC_ALL=C awk -v litfile="$literals" -v shortfile="$literals_short" '
+  LC_ALL=C awk -v idfile="$identities" '
+    # whole: w ends at a word boundary, and starts at one unless it starts with a separator ("/Users/")
     function rep(s, w, r, whole,    ls, lw, res, p, n, before, after, last) {
       if (w == "") return s
       ls = tolower(s); lw = tolower(w); n = length(lw); res = ""; last = ""
       while ((p = index(ls, lw)) > 0) {
         before = p > 1 ? substr(ls, p - 1, 1) : last
         after = substr(ls, p + n, 1)
-        if (!whole || (before !~ /[a-z0-9_]/ && after !~ /[a-z0-9_]/))
+        if (!whole || ((lw !~ /^[a-z0-9_]/ || before !~ /[a-z0-9_]/) && after !~ /[a-z0-9_]/))
           res = res substr(s, 1, p - 1) r
         else
           res = res substr(s, 1, p - 1 + n)
@@ -191,16 +190,16 @@ redact() {
       home = ENVIRON["SWG_HOME_PATH"]
       rhome = ENVIRON["SWG_ROOT_HOME"]
       user = ENVIRON["SWG_USER"]
-      fullname = ENVIRON["SWG_NAME"]
-      split("admin user users mac test game wine java guest root home apple swg shared crossover ubuntu", w, " ")
-      for (i in w) common[w[i]] = 1
-      n = split(ENVIRON["SWG_ACCOUNTS"], accts, "\n")
-      nl = 0; while ((getline l < litfile) > 0) lit[++nl] = l
-      ns = 0; while ((getline l < shortfile) > 0) short[++ns] = l
+      n = 0
+      while ((getline l < idfile) > 0) {
+        split(l, f, "\t"); n++
+        words[n] = f[1] + 0; label[n] = f[2]; name[n] = substr(l, length(f[2]) + 4)
+      }
     }
     {
       line = tolower($0)
-      if (line ~ /^[ \t]*(loginclientid|loginclientenchashedpassword|password|passwd|username|convertedpassword|accountname)[ \t]*=/) next
+      if (line ~ /^[ \t]*(loginclientid|password|passwd|username|convertedpassword|accountname)[ \t]*=/) next
+      if (line ~ /loginclientenchashedpassword[ \t]*=/) next
       if (line ~ /serial number|hardware uuid|provisioning udid|ioplatformserialnumber|ioplatformuuid/) next
       s = $0
       if (rhome != "" && rhome != home) s = rep(s, rhome, "~", 0)
@@ -210,11 +209,7 @@ redact() {
         s = rep(s, "/home/" user, "/home/USER", 1)
         s = rep(s, "\\users\\" user, "\\users\\USER", 1)
       }
-      if (length(user) >= 2 && !(tolower(user) in common)) s = rep(s, user, "USER", 1)
-      if (length(fullname) >= 3) s = rep(s, fullname, "NAME", 1)
-      for (i = 1; i <= n; i++) if (length(accts[i]) >= 2) s = rep(s, accts[i], "ACCOUNT", 1)
-      for (i = 1; i <= nl; i++) s = rep(s, lit[i], "NAME", 0)
-      for (i = 1; i <= ns; i++) s = rep(s, short[i], "NAME", 1)
+      for (i = 1; i <= n; i++) s = rep(s, name[i], label[i], words[i])
       gsub(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/, "TOKEN", s)
       gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "MAC-ADDRESS", s)
       s = secrets(s)
@@ -252,7 +247,7 @@ add_log_tailed() {
 # 1. App-level files
 add_log_tailed "$SWG_LOGS/app.log" 5000000 "app.log"
 add_file "$SWG_APP_SUPPORT/app.json" "app.json"
-[ ! -f "$RES/VERSIONS" ] || add_file "$RES/VERSIONS" "VERSIONS"
+add_file "$RES/VERSIONS" "VERSIONS"
 
 # 2. Per-server metadata, stamp, runtime, and logs (never game credentials or prefix files)
 if [ -d "$SERVERS_DIR" ]; then
@@ -290,7 +285,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ -d "$DIAG" ]; then
   while read -r _ sz f; do
     [ -n "${f:-}" ] && [ -f "$f" ] || continue
     case "${f##*/}" in
-      MTLCompilerService*) LC_ALL=C grep -q -E '"responsibleProc" : "(SwgClient|wine)' "$f" || continue ;;
+      MTLCompilerService*) LC_ALL=C grep -q -i -E '"responsibleProc"[[:space:]]*:[[:space:]]*"(SwgClient|SWGGame|Star Wars Galaxies|wine)' "$f" || continue ;;
     esac
     if [ "$n" -lt "$CRASH_MAX" ] && [ "$sz" -le "$CRASH_FILE_MAX" ] && [ $((total + sz)) -le "$CRASH_TOTAL_MAX" ]; then
       add_file "$f" "crash-reports/${f##*/}"
@@ -298,7 +293,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ -d "$DIAG" ]; then
       total=$((total + sz))
     fi
   done < <(find "$DIAG" -maxdepth 1 -type f \
-    \( -iname '*wine*' -o -iname 'SwgClient*' -o -name 'SWG on Mac*' -o -name 'SWGonMac*' -o -name 'hold-launcher*' -o -name 'MTLCompilerService*' \) \
+    \( -iname '*wine*' -o -iname 'SwgClient*' -o -name 'SWGGame*' -o -name 'Star Wars Galaxies*' -o -name 'SWG on Mac*' -o -name 'SWGonMac*' -o -name 'hold-launcher*' -o -name 'MTLCompilerService*' \) \
     \( -name '*.ips' -o -name '*.crash' -o -name '*.hang' -o -name '*.spin' \) \
     -mtime -7 -exec stat -f '%m %z %N' {} + 2>/dev/null | sort -rn)
 fi
@@ -351,12 +346,12 @@ fi
   fi
   echo ""
   echo "Running SWG / Wine processes (executable name only, never arguments):"
-  ps -ax -o pid=,etime=,rss=,comm= 2>/dev/null | awk '/[Ww]ine|SwgClient|SWG on Mac|SWGonMac|hold-launcher/ && !/awk|collect-logs/' || true
+  ps -ax -o pid=,etime=,rss=,comm= 2>/dev/null | awk '/[Ww]ine|SwgClient|SWGGame|Star Wars Galaxies|SWG on Mac|SWGonMac|hold-launcher/ && !/awk|collect-logs/' || true
 } 2>&1 | redact >"$out/system-info.txt"
 
 # 5. Fail-closed leak check: omit any file that still contains raw sensitive data
 cat >"$work/leak-patterns" <<'EOF'
-eyJ[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]{4}
+eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}
 [A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z]+
 [Ss]erial[[:space:]]+[Nn]umber
 [Hh]ardware[[:space:]]+UUID
@@ -364,14 +359,8 @@ eyJ[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]{4}
 [Ll]ogin[Cc]lient[Ee]nc[Hh]ashed[Pp]assword[[:space:]]*=
 EOF
 
-identities_file="$work/identities"
-SWG_USER="$USER_NAME" SWG_NAME="$FULL_NAME" LC_ALL=C awk 'BEGIN {
-  split("admin user users mac test game wine java guest root home apple swg shared crossover ubuntu", w, " ")
-  for (i in w) common[w[i]] = 1
-  u = ENVIRON["SWG_USER"]; fn = ENVIRON["SWG_NAME"]
-  if (length(u) >= 2 && !(tolower(u) in common)) print u
-  if (length(fn) >= 3) print fn
-}' >"$identities_file"
+LC_ALL=C awk '/^0/' "$identities" | cut -f3- >"$work/names-anywhere"
+LC_ALL=C awk '/^1/' "$identities" | cut -f3- >"$work/names-whole"
 
 found_match() {
   local rc=0
@@ -392,10 +381,8 @@ leaks="$work/leaks"
 while IFS= read -r rel; do
   [ -n "$rel" ] || continue
   f="$out/$rel"
-  if { [ -s "$literals" ] && found_name "$f" -i -F -f "$literals"; } ||
-     { [ -s "$literals_short" ] && found_name "$f" -i -w -F -f "$literals_short"; } ||
-     { [ -s "$identities_file" ] && found_name "$f" -i -w -F -f "$identities_file"; } ||
-     { [ -s "$accounts_file" ] && found_name "$f" -i -w -F -f "$accounts_file"; } ||
+  if { [ -s "$work/names-anywhere" ] && found_name "$f" -i -F -f "$work/names-anywhere"; } ||
+     { [ -s "$work/names-whole" ] && found_name "$f" -i -w -F -f "$work/names-whole"; } ||
      { [ -n "$HOME" ] && found_match -F -e "$HOME/" "$f"; } ||
      { [ -n "$H" ] && found_match -F -e "$H/" "$f"; } ||
      { [ -n "$USER_NAME" ] && found_match -F -e "/Users/$USER_NAME/" -e "/home/$USER_NAME/" "$f"; } ||
