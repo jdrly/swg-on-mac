@@ -3,15 +3,17 @@
 //
 // Wine session and process lifecycle helper for SWG on Mac (src/wine-wrapper.sh).
 // Modeled on jdrly/swtor-on-mac's hold_launcher.c and decoupled from engine
-// architecture (supports bin/wine-preloader, lib/wine/x86_64-unix/wine, and
-// future lib/wine/aarch64-unix/wine loaders per ADR 0003).
+// architecture (supports bin/wine-preloader, lib/wine/x86_64-unix/wine,
+// lib/wine/aarch64-unix/wine and bin/wine loaders per ADR 0003). The last two are
+// links to Contents/MacOS/wine in Mach9's wine.app.
 //
 // Environment:
 //   SWG_ENGINE    path to the active unpacked Wine engine directory
 //   WINEPREFIX    path to the target server instance's isolated Wine prefix
 //   SWG_GAMEMODE_APP, SWG_GAMEMODE_EXE
 //                 Game Mode bundle and its executable's name (default SWGGame), a
-//                 copy of the engine's loader that Wine processes run from
+//                 copy of the engine's loader that Wine processes run from. The
+//                 arm64 engine's bundle has no executable.
 //
 // Modes:
 //   --start-session WINESERVER_LOG
@@ -95,6 +97,7 @@ static int resolve_engine_loader(const char *engine, char *real, struct stat *ps
         "bin/wine-preloader",
         "lib/wine/x86_64-unix/wine",
         "lib/wine/aarch64-unix/wine",
+        "bin/wine",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(*candidates); i++) {
         char path[PATH_MAX];
