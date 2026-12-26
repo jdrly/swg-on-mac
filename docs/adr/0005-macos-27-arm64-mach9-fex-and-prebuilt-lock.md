@@ -19,8 +19,12 @@ servers also run both 32-bit and 64-bit clients, so the new engine has to transl
 ## Decision
 
 - **One engine per macOS generation.** I keep CrossOver 26.3 (`cx-26.3.0-8-x86_64`) on macOS 26.x and
-  default to Mach9 (`mach9-v0.8.1-arm64`, whose Wine architecture is `aarch64`) on macOS 27+. The
-  macOS 26 path, with its x86_64 d9mt, Mullion, `winemac` and `ntdll`, stays as it is.
+  default to Mach9 (`mach9-v0.8.1-arm64`) on macOS 27+. The macOS 26 path, with its x86_64 d9mt,
+  Mullion, `winemac` and `ntdll`, stays as it is.
+- **The architecture is `aarch64`.** `engine_arch=aarch64` in `prefix/.engine-stamp` and
+  `prefix.engineArch: "aarch64"` in `instance.json` follow Wine's `aarch64-unix` and `aarch64-windows`
+  folders. They replace the placeholder `"arm64"` in
+  [ADR 0004](0004-server-instance-model-and-on-disk-layout.md).
 - **One lock file.** `prebuilt.lock` pins the URL and SHA-256 of Mach9 and of each replacement
   library. It is the only place that names them, and it ships in the app.
 - **Download the engine, bundle the libraries.** Mach9 is downloaded on demand on the player's Mac,

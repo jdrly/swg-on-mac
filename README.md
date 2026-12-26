@@ -12,9 +12,9 @@ Macs.
 **Active v0.1 development (2026-12-27).** The shell backend (`src/swg.sh`, `src/collect-logs.sh`,
 `src/wine-wrapper.sh`), native SwiftUI macOS app (`src/native/`), Galactic Orbit Liquid Glass icon
 (`src/AppIcon.icon/`), and macOS app bundle builder (`build.sh`) are implemented with CI checks
-configured. For the native ARM64EC + FEX path on macOS 27+, next to the x86_64 path for macOS 26, the
-component pins, staging and bundling are implemented. Live Mac verification on test servers is in
-progress.
+configured. The native ARM64EC + FEX engine path for macOS 27+ is wired through the build, the shell
+backend, the Wine wrapper and the SwiftUI app, next to the x86_64 path for macOS 26. Live Mac
+verification on test servers is in progress.
 
 ## Design overview
 

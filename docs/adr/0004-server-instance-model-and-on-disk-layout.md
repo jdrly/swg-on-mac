@@ -227,7 +227,7 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
 | `settings.troubleshooting.debugLogging` | boolean | yes | `false` | Detailed Wine, `d9mt` and `Mullion` diagnostics for the next session (`false` in release builds; may default `true` in development builds). |
 | `prefix.mode` | string | yes | `"isolated"` | Prefix isolation mode (`"isolated"` is the default and only mode implemented in v0.1). |
 | `prefix.engineId` | string | no | omitted | Cached display mirror of `engine_id` from `prefix/.engine-stamp` (for example `"cx-26.3.0-8-x86_64"`). |
-| `prefix.engineArch` | string | no | omitted | Cached display mirror of `engine_arch` from `prefix/.engine-stamp`: `"x86_64"` or `"arm64"`. |
+| `prefix.engineArch` | string | no | omitted | Cached display mirror of `engine_arch` from `prefix/.engine-stamp`: `"x86_64"` or `"aarch64"`. I first planned `"arm64"` here; [ADR 0005](0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md) settled on `"aarch64"`, the name Wine uses in its library folders. |
 | `prefix.d3dxInstalled` | boolean | yes | `false` | Cached display mirror of `d3dx_installed` from `prefix/.engine-stamp`. |
 | `prefix.driverApplied` | string | no | omitted | Cached display mirror of `driver_applied` from `prefix/.engine-stamp` (`"d9mt"` or `"mullion"`). |
 | `prefix.updatedAt` | string | no | omitted | Cached display mirror of `updated_at` (ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ`) from `prefix/.engine-stamp`. |
