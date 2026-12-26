@@ -733,8 +733,8 @@ private struct ThisMacPanel: View {
     VStack(alignment: .leading, spacing: 8) {
       SectionLabel(title: "THIS MAC") {
         HUDNote(
-          text: status.rosettaInstalled ? "ALL GOOD" : "CHECK SETUP",
-          color: status.rosettaInstalled ? Brand.fg3 : Brand.warning
+          text: status.engineReadyForHost ? "ALL GOOD" : "CHECK SETUP",
+          color: status.engineReadyForHost ? Brand.fg3 : Brand.warning
         )
       }
 
@@ -746,11 +746,15 @@ private struct ThisMacPanel: View {
             pip: status.engineReady ? Brand.good : Brand.accent
           )
           Divider().overlay(Brand.border)
-          specCell(
-            label: "ROSETTA",
-            value: status.rosettaInstalled ? "Installed" : "Not installed",
-            pip: status.rosettaInstalled ? Brand.good : Brand.bad
-          )
+          if status.isArm64Engine {
+            specCell(label: "RUNTIME", value: "ARM64EC + FEX", pip: Brand.good)
+          } else {
+            specCell(
+              label: "ROSETTA",
+              value: status.rosettaInstalled ? "Installed" : "Not installed",
+              pip: status.rosettaInstalled ? Brand.good : Brand.bad
+            )
+          }
         }
         .fixedSize(horizontal: false, vertical: true)
         Divider().overlay(Brand.border)
@@ -1006,7 +1010,7 @@ private struct SelectedServerPanel: View {
   }
 
   private var playPrerequisite: PlayPrerequisite? {
-    if !store.status.rosettaInstalled {
+    if !store.status.engineReadyForHost {
       return PlayPrerequisite(
         chip: "Rosetta Needed",
         message: "Install Rosetta 2 to run the x86_64 Wine engine."
@@ -1021,7 +1025,8 @@ private struct SelectedServerPanel: View {
     if mismatch {
       return PlayPrerequisite(
         chip: "Prefix Mismatch",
-        message: "This server's Wine prefix does not match the active engine.",
+        message: "This server's Wine prefix was built for another engine. Reset the prefix to switch to "
+          + "\(store.status.shortEngineTitle) (your game folder and settings are kept).",
         action: ("Reset Prefix…", onResetPrefix)
       )
     }
@@ -1421,7 +1426,7 @@ private struct ExecutablePickerSheet: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        Text("Launch Executables — \(server.displayName)")
+        Text("Launch Executables - \(server.displayName)")
           .font(.system(size: 16, weight: .bold))
           .foregroundStyle(Brand.fg)
         Spacer()
