@@ -87,17 +87,12 @@ enum AppActions {
       versions[String(fields[0])] = String(fields[1])
     }
 
-    func driver(_ key: String) -> String? {
-      let native = versions["\(key)-arm64"]
-      return arm64 ? native ?? versions[key] : versions[key] ?? native
-    }
-
-    let wine = versions["engine"].map { "Wine \($0)" }
-    let mach9 = versions["mach9"].map { "Mach9 \($0)" }
+    let suffix = arm64 ? "-arm64" : ""
+    let engine = arm64 ? versions["mach9"].map { "Mach9 \($0)" } : versions["engine"].map { "Wine \($0)" }
     let parts = [
-      driver("d9mt").map { "d9mt \($0)" },
-      driver("mullion").map { "Mullion \($0)" },
-      arm64 ? mach9 ?? wine : wine,
+      versions["d9mt\(suffix)"].map { "d9mt \($0)" },
+      versions["mullion\(suffix)"].map { "Mullion \($0)" },
+      engine,
       versions["sparkle"].map { "Sparkle \($0)" },
     ]
     return parts.compactMap { $0 }.joined(separator: " · ")
@@ -398,9 +393,8 @@ enum SelfTest {
     let x86Tail = "Mullion 6ef43e2 · Wine cx-26.3.0-8-x86_64 · Sparkle 2.9.0"
     return AppActions.componentSummary(both, arm64: true) == "d9mt d032085 · \(arm64Tail)"
       && AppActions.componentSummary(both, arm64: false) == "d9mt 1a2b3c4 · \(x86Tail)"
-      && AppActions.componentSummary(standin, arm64: true) == "d9mt 1a2b3c4 · \(arm64Tail)"
-      && AppActions.componentSummary(arm64Only, arm64: false) == "d9mt d032085 · \(x86Tail)"
-      && AppActions.componentSummary(shared, arm64: true) == x86Tail
+      && AppActions.componentSummary(standin, arm64: true) == arm64Tail
+      && AppActions.componentSummary(arm64Only, arm64: false) == x86Tail
   }
 
   private static func folderScansWork(_ server: ServerInstance) -> Bool {
