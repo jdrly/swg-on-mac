@@ -27,11 +27,6 @@ enum Brand {
   static let warningSoft = dynamic(0xFFB020, 0xB86E00, alpha: (0.10, 0.08))
   static let bad = Color(nsColor: .systemRed)
 
-  // Raw RGB colours for Core Graphics Canvas (OrbitalBackground)
-  static func ink(dark: Bool) -> Color { dark ? Color(hex: 0xEEF1F6) : Color(hex: 0x0B0D14) }
-  static func cyan(dark: Bool) -> Color { dark ? Color(hex: 0x2FD5FF) : Color(hex: 0x0A8DB8) }
-  static func ring(dark: Bool) -> Color { dark ? Color(hex: 0x2C3345) : Color(hex: 0xB5B0A4) }
-
   private static func dynamic(
     _ dark: UInt32,
     _ light: UInt32,
@@ -59,10 +54,6 @@ extension NSColor {
       alpha: alpha
     )
   }
-}
-
-extension Color {
-  init(hex: UInt32) { self.init(nsColor: NSColor(hex: hex)) }
 }
 
 // MARK: - Typography
@@ -191,9 +182,8 @@ struct DriverBadge: View {
 }
 
 extension View {
-  func brandPanel(cornerRadius: CGFloat = 8, padding: CGFloat = 0) -> some View {
+  func brandPanel(cornerRadius: CGFloat = 8) -> some View {
     self
-      .padding(padding)
       .background(Brand.bgRaised, in: .rect(cornerRadius: cornerRadius))
       .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Brand.border, lineWidth: 1))
   }
@@ -231,10 +221,7 @@ struct BrandPrimaryButtonStyle: ButtonStyle {
         .foregroundStyle(isEnabled ? Brand.onAccent : Brand.fg3)
         .frame(maxWidth: .infinity, minHeight: minHeight)
         .padding(.horizontal, 16)
-        .background(
-          isEnabled ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(Brand.surface),
-          in: .rect(cornerRadius: 6)
-        )
+        .background(isEnabled ? Brand.accent : Brand.surface, in: .rect(cornerRadius: 6))
         .overlay {
           if !isEnabled {
             RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.borderStrong, lineWidth: 1)
@@ -308,16 +295,16 @@ struct Wordmark: View {
 
 // Static orbital backdrop from docs/design/swgonmac.pen (zero per-frame animation cost).
 struct OrbitalBackground: View {
-  @Environment(\.colorScheme) private var scheme
+  @Environment(\.self) private var environment
 
   var body: some View {
-    let dark = scheme == .dark
+    let dark = environment.colorScheme == .dark
+    let cyan = Color(Brand.accent.resolve(in: environment))
+    let ink = Color(Brand.fg.resolve(in: environment))
+    let ring = Color(Brand.borderStrong.resolve(in: environment))
     ZStack {
       Brand.bg
       Canvas { g, size in
-        let cyan = Brand.cyan(dark: dark)
-        let ink = Brand.ink(dark: dark)
-        let ring = Brand.ring(dark: dark)
         let center = CGPoint(x: max(size.width * 0.62, size.width - 269), y: 110)
 
         // Orbital cyan radial glow

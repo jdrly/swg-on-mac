@@ -53,7 +53,7 @@ def run(*args):
 def info(path):
     starts = sorted(int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]+",
                                                     run("xcrun", "dyld_info", "-function_starts", path)))
-    methods, meta, cls = {}, "-", None
+    methods, meta, cls, sel = {}, "-", None, None
     for line in run("otool", "-ov", path).splitlines():
         if line.startswith("Meta Class"):
             meta = "+"
@@ -62,14 +62,21 @@ def info(path):
         elif line.startswith("        name "):
             cls = line.split()[2]
         elif line.startswith("            name "):
-            sel = line.split()[2]
+            # "name <offset> (<address>) [sel]" in relative method lists, else "name <address> [sel]"
+            sel = next((x for x in line.split()[2:] if not x.startswith("(")), None)
         elif line.startswith("            imp "):
             # relative method lists (minos 11 and later): "imp <offset> (<address>) -[Class sel]",
             # the selector only in the symbol; else "imp <address> [symbol]"
             m = re.match(r"\s+imp\s+\S+\s+\((0x[0-9a-fA-F]+)\)\s*(.*)$", line)
             addr = int(m.group(1), 16) if m else int(line.split()[1], 16)
             sym = (m.group(2) if m else " ".join(line.split()[2:])).strip()
-            key = sym if re.match(r"^[-+]\[.* .*\]$", sym) else f"{meta}[{cls} {sel}]"
+            if re.match(r"^[-+]\[.* .*\]$", sym):
+                key = sym
+            elif sel:
+                key = f"{meta}[{cls} {sel}]"
+            else:
+                sys.exit(f"{path}: otool names no selector for the method of {cls} at {addr:#x}")
+            sel = None
             i = bisect.bisect_right(starts, addr)
             methods[key] = starts[i] - addr if i < len(starts) else 0
     # functions by name (local symbols too, if there are any): size up to the next function
@@ -98,9 +105,10 @@ def info(path):
         "minos": re.findall(r"minos (\S+)", lc),
         "methods": methods,
         "funcs": funcs,
-        # (optimized builds inline the names as UTF-16 stores, in pieces: look for their start;
-        # unoptimized ones keep the C strings)
-        "options": {k: k.encode() + b"\0" in data or k[:8].encode("utf-16-le") in data for k in OPTIONS},
+        # (optimized builds inline the names as UTF-16 stores, in pieces of 8 characters: look for
+        # every whole piece, as names can share the first; unoptimized ones keep the C strings)
+        "options": {k: k.encode() + b"\0" in data or
+                    all(k[i:i + 8].encode("utf-16-le") in data for i in range(0, len(k) - 7, 8)) for k in OPTIONS},
     }
 
 
@@ -112,8 +120,8 @@ problems = []
 r, s, p = ref["methods"], stock["methods"], patched["methods"]
 if not ref["exports"] == stock["exports"] == patched["exports"]:
     problems.append("exports differ")
-if ref["libs"] != stock["libs"]:
-    problems.append(f"libraries differ: {sorted(set(ref['libs']) ^ set(stock['libs']))}")
+if not ref["libs"] == stock["libs"] == patched["libs"]:
+    problems.append(f"libraries differ: engine {ref['libs']}, stock {stock['libs']}, patched {patched['libs']}")
 if set(r) != set(s):
     problems.append(f"ObjC methods differ: {sorted(set(r) ^ set(s))}")
 if ref["options"] != stock["options"]:
@@ -133,7 +141,7 @@ changed = sorted(k for k in set(sf) | set(pf) if sf.get(k) != pf.get(k))
 print("patched vs stock, functions changed (name: stock -> patched bytes):")
 for k in changed:
     print(f"  {k}: {sf.get(k, '-')} -> {pf.get(k, '-')}")
-print("patched vs stock, ObjC methods changed:", [k for k in s if s[k] != p.get(k)] or "none",
+print("patched vs stock, ObjC methods changed:", sorted(k for k in set(s) | set(p) if s.get(k) != p.get(k)) or "none",
       "| imports changed:", sorted(stock["imports"] ^ patched["imports"]))
 outside = [k for k in changed if not ALLOWED.match(k)]
 if outside:

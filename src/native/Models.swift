@@ -6,7 +6,6 @@
 // reads metadata for display and sends every create, update, settings, launch, reset,
 // and remove operation through swg.sh.
 
-import AppKit
 import Foundation
 import SwiftUI
 
@@ -91,12 +90,6 @@ enum MetalHudPosition: String, Codable, CaseIterable, Identifiable, Sendable {
   }
 }
 
-struct AppState: Codable, Equatable, Sendable {
-  let schemaVersion: Int
-  var activeServerId: String?
-  var checkForUpdates: Bool
-}
-
 struct ServerInstance: Codable, Identifiable, Equatable, Sendable {
   struct LauncherConfig: Codable, Equatable, Sendable {
     var executable: String?
@@ -176,16 +169,11 @@ struct ServerInstance: Codable, Identifiable, Equatable, Sendable {
   let createdAt: String
   var lastPlayedAt: String?
 
-  var isLaunchable: Bool {
-    if let direct = directClient, direct.enabled, !direct.executable.isEmpty { return true }
-    return launcher.executable?.isEmpty == false
-  }
+  var isLaunchable: Bool { activeExecutable != nil }
 
   var activeExecutable: String? {
-    if let direct = directClient, direct.enabled, !direct.executable.isEmpty {
-      return direct.executable
-    }
-    return launcher.executable
+    if usingDirectClient { return directClient?.executable }
+    return launcher.executable?.isEmpty == false ? launcher.executable : nil
   }
 
   var usingDirectClient: Bool {
@@ -209,23 +197,28 @@ struct ServerInstance: Codable, Identifiable, Equatable, Sendable {
   }
 }
 
+func parseKeyValues(_ text: String) -> [String: String] {
+  var values: [String: String] = [:]
+  for line in text.split(separator: "\n") {
+    guard let eq = line.firstIndex(of: "=") else { continue }
+    values[String(line[..<eq])] = String(line[line.index(after: eq)...])
+  }
+  return values
+}
+
 // MARK: - System status (parsed from swg.sh status)
 
 struct SystemStatus: Equatable, Sendable {
   var raw: [String: String] = [:]
 
   var version: String { raw["version"] ?? "?" }
-  var channel: String { raw["channel"] ?? "release" }
   var macosVersion: String { raw["macos_version"] ?? "?" }
-  var arch: String { raw["arch"] ?? "arm64" }
-  var appleSilicon: Bool { arch == "arm64" }
   var rosettaInstalled: Bool { raw["rosetta"] == "yes" }
   var mullionSupported: Bool { raw["mullion_supported"] == "yes" }
   var engineId: String { raw["engine_id"] ?? "cx-26.3.0-8-x86_64" }
   var engineArch: String { raw["engine_arch"] ?? "x86_64" }
   var engineTitle: String { raw["engine_title"] ?? "CrossOver 26.3" }
   var engineReady: Bool { raw["engine_ready"] == "yes" }
-  var gamemodeReady: Bool { raw["gamemode_ready"] == "yes" }
   var activeServerId: String { raw["active_server_id"] ?? "" }
   var checkForUpdates: Bool { raw["check_for_updates"] != "false" }
   var appSupport: String { raw["app_support"] ?? SystemStatus.defaultAppSupport() }
@@ -244,15 +237,8 @@ struct SystemStatus: Equatable, Sendable {
     return "\(macosVersion) (\(tag))"
   }
 
-  var allGood: Bool { appleSilicon && rosettaInstalled }
-
   static func parse(_ output: String) -> SystemStatus {
-    var dict: [String: String] = [:]
-    for line in output.split(separator: "\n") {
-      guard let eq = line.firstIndex(of: "=") else { continue }
-      dict[String(line[..<eq])] = String(line[line.index(after: eq)...])
-    }
-    return SystemStatus(raw: dict)
+    SystemStatus(raw: parseKeyValues(output))
   }
 
   static func effectiveHome() -> String {
@@ -322,33 +308,26 @@ enum FolderScanner {
   }
 
   static func scanExecutables(in directory: URL, maxDepth: Int = 2) -> [String] {
-    let fm = FileManager.default
-    let root = directory.standardizedFileURL.path
     var results: [String] = []
 
-    func walk(_ current: URL, depth: Int) {
-      guard let entries = try? fm.contentsOfDirectory(
+    func walk(_ current: URL, prefix: String, depth: Int) {
+      guard let entries = try? FileManager.default.contentsOfDirectory(
         at: current,
         includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
         options: [.skipsHiddenFiles]
       ) else { return }
       for entry in entries {
         let vals = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+        let name = entry.lastPathComponent
         if vals?.isRegularFile == true {
-          let name = entry.lastPathComponent
-          if !isExcludedExecutable(name) {
-            let full = entry.standardizedFileURL.path
-            if full.hasPrefix(root + "/") {
-              results.append(String(full.dropFirst(root.count + 1)))
-            }
-          }
+          if !isExcludedExecutable(name) { results.append(prefix + name) }
         } else if vals?.isDirectory == true, depth < maxDepth {
-          walk(entry, depth: depth + 1)
+          walk(entry, prefix: prefix + name + "/", depth: depth + 1)
         }
       }
     }
 
-    walk(directory, depth: 0)
+    walk(directory.resolvingSymlinksInPath(), prefix: "", depth: 0)
     return results.sorted()
   }
 
@@ -389,55 +368,33 @@ enum FolderScanner {
       found.append("Direct game client: \(dc.executable)")
     }
 
-    let fm = FileManager.default
     let driveC = (appSupport as NSString).appendingPathComponent("servers/\(server.id)/prefix/drive_c")
-    guard fm.fileExists(atPath: driveC) else { return found }
 
-    let ignoredRoot: Set<String> = [
+    // Dotfiles such as Finder's .DS_Store are skipped, as swg.sh does
+    func scan(_ rel: String, ignoring ignored: Set<String> = []) -> [String] {
+      let names = (try? FileManager.default.contentsOfDirectory(
+        atPath: (driveC as NSString).appendingPathComponent(rel)
+      )) ?? []
+      return names.sorted()
+        .filter { !$0.hasPrefix(".") && !ignored.contains($0) }
+        .map { rel.isEmpty ? $0 : "\(rel)/\($0)" }
+    }
+
+    var items = scan("", ignoring: [
       "windows", "Windows", "Program Files", "Program Files (x86)", "ProgramData", "users", "openal", "d9mt",
-    ]
-    if let rootItems = try? fm.contentsOfDirectory(atPath: driveC) {
-      for item in rootItems.sorted() where !ignoredRoot.contains(item) {
-        found.append("C:/\(item)")
+    ])
+    for dir in ["Program Files", "Program Files (x86)"] {
+      items += scan(dir, ignoring: [
+        "Common Files", "Internet Explorer", "Windows Media Player", "Windows NT", "Windows Photo Viewer",
+      ])
+    }
+    items += scan("ProgramData", ignoring: ["Microsoft", "Package Cache"])
+    for user in scan("users") {
+      for scope in ["AppData/Local", "AppData/Roaming"] {
+        items += scan("\(user)/\(scope)", ignoring: ["Temp", "Microsoft", "Packages", "D3DSCache"])
       }
     }
-
-    let ignoredPF: Set<String> = [
-      "Common Files", "Internet Explorer", "Windows Media Player", "Windows NT", "Windows Photo Viewer",
-    ]
-    for pf in ["Program Files", "Program Files (x86)"] {
-      let dir = (driveC as NSString).appendingPathComponent(pf)
-      if let subs = try? fm.contentsOfDirectory(atPath: dir) {
-        for sub in subs.sorted() where !ignoredPF.contains(sub) {
-          found.append("C:/\(pf)/\(sub)")
-        }
-      }
-    }
-
-    let ignoredPD: Set<String> = ["Microsoft", "Package Cache"]
-    let pdDir = (driveC as NSString).appendingPathComponent("ProgramData")
-    if let subs = try? fm.contentsOfDirectory(atPath: pdDir) {
-      for sub in subs.sorted() where !ignoredPD.contains(sub) {
-        found.append("C:/ProgramData/\(sub)")
-      }
-    }
-
-    let ignoredAppData: Set<String> = ["Temp", "Microsoft", "Packages", "D3DSCache"]
-    let usersDir = (driveC as NSString).appendingPathComponent("users")
-    if let users = try? fm.contentsOfDirectory(atPath: usersDir) {
-      for user in users.sorted() {
-        for scope in ["AppData/Local", "AppData/Roaming"] {
-          let dir = ((usersDir as NSString).appendingPathComponent(user) as NSString).appendingPathComponent(scope)
-          if let subs = try? fm.contentsOfDirectory(atPath: dir) {
-            for sub in subs.sorted() where !ignoredAppData.contains(sub) {
-              found.append("C:/users/\(user)/\(scope)/\(sub)")
-            }
-          }
-        }
-      }
-    }
-
-    return found
+    return found + items.map { "C:/" + $0 }
   }
 
   // Authoritative physical prefix state read from prefix/.engine-stamp (ADR 0004).
@@ -452,11 +409,7 @@ enum FolderScanner {
     guard let text = try? String(contentsOfFile: stampPath, encoding: .utf8) else {
       return "stamp-missing"
     }
-    var kv: [String: String] = [:]
-    for line in text.split(separator: "\n") {
-      guard let eq = line.firstIndex(of: "=") else { continue }
-      kv[String(line[..<eq])] = String(line[line.index(after: eq)...])
-    }
+    let kv = parseKeyValues(text)
     guard let eid = kv["engine_id"], !eid.isEmpty,
           let earch = kv["engine_arch"], !earch.isEmpty
     else {
@@ -464,12 +417,6 @@ enum FolderScanner {
     }
     if eid != status.engineId || earch != status.engineArch {
       return "engine-mismatch"
-    }
-    if kv["driver_applied"] != server.driver.rawValue {
-      return "needs-repair"
-    }
-    if server.driver == .d9mt && kv["d3dx_installed"] != "true" {
-      return "needs-repair"
     }
     return "ready"
   }
@@ -502,6 +449,61 @@ final class LineReader: @unchecked Sendable {
     buffer.removeAll()
     lock.unlock()
     if let rest, !rest.isEmpty { emit(rest) }
+  }
+}
+
+// MARK: - Bundled script runner
+
+struct ScriptOutput: Sendable {
+  let status: Int32
+  let output: String
+  let errors: String
+
+  // nil on success; otherwise the script's own @error text, its stderr, or the fallback
+  func failure(_ fallback: String) -> String? {
+    guard status != 0 else { return nil }
+    if let line = output.split(separator: "\n").first(where: { $0.hasPrefix("@error ") }) {
+      return String(line.dropFirst(7))
+    }
+    let details = errors.trimmingCharacters(in: .whitespacesAndNewlines)
+    return details.isEmpty ? fallback : details
+  }
+
+  static func run(_ script: URL, _ arguments: [String] = []) async -> ScriptOutput {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path] + arguments
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        let errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        do {
+          try process.run()
+        } catch {
+          continuation.resume(returning: ScriptOutput(status: -1, output: "", errors: error.localizedDescription))
+          return
+        }
+        // Both pipes are read at once: a full one would block the script
+        nonisolated(unsafe) var errorData: Data?
+        let errorsRead = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: errorsRead) {
+          errorData = try? errors.fileHandleForReading.readToEnd()
+        }
+        let outputData = try? output.fileHandleForReading.readToEnd()
+        errorsRead.wait()
+        process.waitUntilExit()
+        continuation.resume(
+          returning: ScriptOutput(
+            status: process.terminationStatus,
+            output: String(decoding: outputData ?? Data(), as: UTF8.self),
+            errors: String(decoding: errorData ?? Data(), as: UTF8.self)
+          )
+        )
+      }
+    }
   }
 }
 
@@ -596,8 +598,6 @@ final class ServerStore {
   var step = ""
   var progress: TransferProgress?
   var log: [String] = []
-  var warnings: [String] = []
-  var lastCandidates: [String] = []
   var lastCreatedId: String?
   var pendingExecutableSelectionServerId: String?
 
@@ -615,6 +615,9 @@ final class ServerStore {
 
   private var process: Process?
   private var activeOperationId: UUID?
+  private var logOperationId: UUID?
+  private var lastMetadataTask: Task<Void, Never>?
+  private var pendingSelection: String?
   private var runningLaunches: [String: Process] = [:]
   private var launchErrors: [String: String] = [:]
   private var launchMessages: [String: String] = [:]
@@ -664,31 +667,55 @@ final class ServerStore {
     }
   }
 
-  func prefixState(for server: ServerInstance) -> String {
-    prefixStates[server.id] ?? "missing"
-  }
-
   func prefixMismatch(for server: ServerInstance) -> Bool {
-    let s = prefixState(for: server)
-    return s == "stamp-missing" || s == "engine-mismatch"
+    let state = prefixStates[server.id]
+    return state == "stamp-missing" || state == "engine-mismatch"
   }
 
   // MARK: Refresh
 
-  func refresh(then: (() -> Void)? = nil) {
-    let scriptURL = script
-    Task {
-      await loadState(scriptURL: scriptURL)
-      then?()
+  func refresh() {
+    Task { await loadState() }
+  }
+
+  // Metadata reads and writes run one after another, so a reload never applies state older than a finished write.
+  private func serially<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
+    let previous = lastMetadataTask
+    let task = Task { @MainActor in
+      await previous?.value
+      return await work()
+    }
+    lastMetadataTask = Task { _ = await task.value }
+    return await task.value
+  }
+
+  private func loadState() async {
+    await serially { await self.reloadState() }
+  }
+
+  // Runs a metadata change and reloads; returns the error message if it failed.
+  private func mutate(_ arguments: [String], fallback: String) async -> String? {
+    await serially {
+      let failure = await ScriptOutput.run(self.script, arguments).failure(fallback)
+      await self.reloadState()
+      return failure
     }
   }
 
-  private func loadState(scriptURL: URL) async {
+  private func reloadState() async {
     nonDigitLayout = NumberRow.nonDigitLayout()
-    let statusOut = await Self.capture(script: scriptURL, arguments: ["status"])
-    let parsedStatus = SystemStatus.parse(statusOut)
-    let listOut = await Self.capture(script: scriptURL, arguments: ["server-list"])
-    let ids = listOut.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    let statusOut = await ScriptOutput.run(script, ["status"])
+    let listOut = await ScriptOutput.run(script, ["server-list"])
+    if let failure = statusOut.failure("Could not read the app status.")
+      ?? listOut.failure("Could not list servers.")
+    {
+      // Keep the last good state: an unreadable app.json must not look like a first run
+      unreadableServers = [UnreadableServer(id: "SWG on Mac", reason: failure)]
+      loaded = true
+      return
+    }
+    let parsedStatus = SystemStatus.parse(statusOut.output)
+    let ids = listOut.output.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("@") }
 
     let decoder = JSONDecoder()
     var loadedServers: [ServerInstance] = []
@@ -730,8 +757,9 @@ final class ServerStore {
     servers = loadedServers
     unreadableServers = unreadable
     prefixStates = states
-    if !parsedStatus.activeServerId.isEmpty, loadedServers.contains(where: { $0.id == parsedStatus.activeServerId }) {
-      activeServerId = parsedStatus.activeServerId
+    let selected = pendingSelection ?? parsedStatus.activeServerId
+    if loadedServers.contains(where: { $0.id == selected }) {
+      activeServerId = selected
     } else {
       activeServerId = loadedServers.first?.id
     }
@@ -747,43 +775,45 @@ final class ServerStore {
   // MARK: App & server mutations (all routed through swg.sh)
 
   func selectServer(_ id: String) {
+    Task { await saveSelection(id) }
+  }
+
+  private func saveSelection(_ id: String) async {
     guard activeServerId != id else { return }
     activeServerId = id
     settingsServerId = id
-    let scriptURL = script
+    pendingSelection = id
+    let failure = await mutate(["app-set", "activeServerId", id], fallback: "Could not save the selected server.")
+    guard pendingSelection == id else { return }
+    pendingSelection = nil
+    if let failure {
+      settingError = failure
+      await loadState()
+    }
+  }
+
+  private func saveSetting(_ arguments: [String], fallback: String, then: ((String?) -> Void)? = nil) {
+    savingSetting = true
+    settingError = nil
     Task {
-      _ = await Self.capture(script: scriptURL, arguments: ["app-set", "activeServerId", id])
+      let failure = await mutate(arguments, fallback: fallback)
+      if let failure { settingError = failure }
+      savingSetting = false
+      then?(failure)
     }
   }
 
   func setCheckForUpdates(_ enabled: Bool) {
     guard !Updates.isDevBuild else { return }
-    savingSetting = true
-    settingError = nil
     updates?.automaticChecks = enabled
-    let scriptURL = script
-    Task {
-      let out = await Self.capture(script: scriptURL, arguments: ["app-set", "checkForUpdates", enabled ? "true" : "false"])
-      if !out.contains("@done ") {
-        settingError = Self.extractError(from: out) ?? "Could not save update preference."
-      }
-      await loadState(scriptURL: scriptURL)
-      savingSetting = false
-    }
+    saveSetting(
+      ["app-set", "checkForUpdates", enabled ? "true" : "false"],
+      fallback: "Could not save update preference."
+    )
   }
 
   func setServerSetting(serverId: String, key: String, value: String) {
-    savingSetting = true
-    settingError = nil
-    let scriptURL = script
-    Task {
-      let out = await Self.capture(script: scriptURL, arguments: ["server-set", serverId, key, value])
-      if !out.contains("@done ") {
-        settingError = Self.extractError(from: out) ?? "Could not save setting."
-      }
-      await loadState(scriptURL: scriptURL)
-      savingSetting = false
-    }
+    saveSetting(["server-set", serverId, key, value], fallback: "Could not save setting.")
   }
 
   func updateExecutables(
@@ -793,8 +823,24 @@ final class ServerStore {
     directClientEnabled: Bool,
     then: ((String?) -> Void)? = nil
   ) {
-    savingSetting = true
-    settingError = nil
+    saveSetting(
+      Self.updateArguments(
+        serverId: serverId,
+        launcher: launcher,
+        directClient: directClient,
+        directClientEnabled: directClientEnabled
+      ),
+      fallback: "Could not update executables.",
+      then: then
+    )
+  }
+
+  private static func updateArguments(
+    serverId: String,
+    launcher: String?,
+    directClient: String?,
+    directClientEnabled: Bool
+  ) -> [String] {
     var args = ["server-update", serverId]
     if let launcher, !launcher.isEmpty {
       args += ["--launcher", launcher]
@@ -806,20 +852,16 @@ final class ServerStore {
     } else {
       args += ["--clear-direct-client"]
     }
-    let scriptURL = script
-    Task {
-      let out = await Self.capture(script: scriptURL, arguments: args)
-      let err: String? = out.contains("@done ") ? nil : (Self.extractError(from: out) ?? "Could not update executables.")
-      if let err { settingError = err }
-      await loadState(scriptURL: scriptURL)
-      savingSetting = false
-      then?(err)
-    }
+    return args
   }
 
   func scanServerExecutables(serverId: String) async -> [String] {
-    let out = await Self.capture(script: script, arguments: ["scan-executables", serverId])
-    return out.split(separator: "\n").map(String.init).filter { !$0.isEmpty && !$0.hasPrefix("@") }
+    let result = await ScriptOutput.run(script, ["scan-executables", serverId])
+    if let failure = result.failure("Could not scan for executables.") {
+      settingError = failure
+      return []
+    }
+    return result.output.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("@") }
   }
 
   // MARK: Streaming operations (@phase / @step / @progress / @warn / @error / @done)
@@ -832,21 +874,23 @@ final class ServerStore {
       "--driver", driver.rawValue,
     ]
     startOperation(.runInstaller, arguments: args) { [weak self] in
-      guard let self, let id = self.lastCreatedId else { return }
-      self.selectServer(id)
+      guard let self, let id = self.lastCreatedId else { return nil }
+      await self.saveSelection(id)
       if let created = self.servers.first(where: { $0.id == id }), !created.isLaunchable {
         self.pendingExecutableSelectionServerId = id
       }
+      return nil
     }
   }
 
   func runInstallerExisting(serverId: String, installerPath: String) {
     let args = ["run-installer", "--id", serverId, "--installer", installerPath]
     startOperation(.runInstaller, arguments: args) { [weak self] in
-      guard let self else { return }
+      guard let self else { return nil }
       if let updated = self.servers.first(where: { $0.id == serverId }), !updated.isLaunchable {
         self.pendingExecutableSelectionServerId = serverId
       }
+      return nil
     }
   }
 
@@ -870,10 +914,9 @@ final class ServerStore {
     if let directClient, !directClient.isEmpty {
       args += ["--direct-client", directClient]
     }
-    let scriptURL = script
     startOperation(.linkFolder, arguments: args) { [weak self] in
-      guard let self, let id = self.lastCreatedId else { return }
-      self.selectServer(id)
+      guard let self, let id = self.lastCreatedId else { return nil }
+      await self.saveSelection(id)
       // Honor explicit "None" choices (swg.sh link-folder auto-detects omitted flags) and directClient.enabled.
       let created = self.servers.first(where: { $0.id == id })
       let wantLauncher = launcher?.isEmpty == false ? launcher : nil
@@ -882,35 +925,22 @@ final class ServerStore {
       let needsUpdate = (created?.launcher.executable != wantLauncher)
         || (created?.directClient?.executable != wantDirect)
         || ((created?.directClient?.enabled ?? false) != wantDirectEnabled)
-      if needsUpdate {
-        var updateArgs = ["server-update", id]
-        if let wantLauncher {
-          updateArgs += ["--launcher", wantLauncher]
-        } else {
-          updateArgs += ["--clear-launcher"]
-        }
-        if let wantDirect {
-          updateArgs += ["--direct-client", wantDirect, "--direct-client-enabled", wantDirectEnabled ? "true" : "false"]
-        } else {
-          updateArgs += ["--clear-direct-client"]
-        }
-        Task {
-          let out = await Self.capture(script: scriptURL, arguments: updateArgs)
-          if !out.contains("@done ") {
-            let err = Self.extractError(from: out) ?? "Linked folder, but could not save executable selection."
-            self.phase = .failed(.linkFolder, err)
-          }
-          await self.loadState(scriptURL: scriptURL)
-        }
-      }
+      guard needsUpdate else { return nil }
+      return await self.mutate(
+        Self.updateArguments(
+          serverId: id,
+          launcher: wantLauncher,
+          directClient: wantDirect,
+          directClientEnabled: wantDirectEnabled
+        ),
+        fallback: "Linked folder, but could not save executable selection."
+      )
     }
   }
 
-  func launch(serverId: String, direct: Bool = false) {
+  func launch(serverId: String) {
     guard !isBusy, !isPlaying(serverId: serverId) else { return }
-    var args = ["launch", serverId]
-    if direct { args.append("--direct") }
-    startOperation(.launch, arguments: args, serverId: serverId)
+    startOperation(.launch, arguments: ["launch", serverId], serverId: serverId)
   }
 
   func resetPrefix(serverId: String, preserveDriveC: Bool) {
@@ -932,83 +962,90 @@ final class ServerStore {
   func openWinecfg(serverId: String) {
     utilityMessage = nil
     settingError = nil
-    let engineWine = (status.appSupport as NSString).appendingPathComponent("engines/\(status.engineId)/bin/wine")
-    let prefixDir = (status.appSupport as NSString).appendingPathComponent("servers/\(serverId)/prefix")
-    guard FileManager.default.isExecutableFile(atPath: engineWine) else {
-      settingError = "Wine engine is not installed yet. Launch or install a server first."
-      return
-    }
-    guard FileManager.default.fileExists(atPath: prefixDir) else {
-      settingError = "Wine prefix has not been created for this server yet."
-      return
-    }
-    let home = SystemStatus.effectiveHome()
-    let env = Self.cleanWineEnvironment(home: home, prefix: prefixDir)
-    DispatchQueue.global(qos: .userInitiated).async {
-      let proc = Process()
-      proc.executableURL = URL(fileURLWithPath: engineWine)
-      proc.arguments = ["winecfg"]
-      proc.environment = env
-      proc.standardInput = FileHandle.nullDevice
-      proc.standardOutput = FileHandle.nullDevice
-      proc.standardError = FileHandle.nullDevice
-      do {
-        try proc.run()
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated { self.utilityMessage = "Opened winecfg for this server's prefix." }
-        }
-      } catch {
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated { self.settingError = "Could not open winecfg: \(error.localizedDescription)" }
-        }
-      }
+    do {
+      try wineTool("wine", ["winecfg"], serverId: serverId).run()
+      utilityMessage = "Opened winecfg for this server's prefix."
+    } catch {
+      settingError = "Could not open winecfg: \(error.localizedDescription)"
     }
   }
 
   func endLeftoverProcesses(serverId: String) {
     utilityMessage = nil
     settingError = nil
-    let wineserver = (status.appSupport as NSString).appendingPathComponent("engines/\(status.engineId)/bin/wineserver")
-    let prefixDir = (status.appSupport as NSString).appendingPathComponent("servers/\(serverId)/prefix")
-    guard FileManager.default.isExecutableFile(atPath: wineserver),
-          FileManager.default.fileExists(atPath: prefixDir)
-    else {
+    guard let wineserver = try? wineTool("wineserver", ["-k"], serverId: serverId) else {
       utilityMessage = "No running Wine processes found for this prefix."
       return
     }
     if runningServerIds.contains(serverId) {
       stoppedServerIds.insert(serverId)
     }
-    let home = SystemStatus.effectiveHome()
-    let env = Self.cleanWineEnvironment(home: home, prefix: prefixDir)
     DispatchQueue.global(qos: .userInitiated).async {
-      let proc = Process()
-      proc.executableURL = URL(fileURLWithPath: wineserver)
-      proc.arguments = ["-k"]
-      proc.environment = env
-      proc.standardInput = FileHandle.nullDevice
-      proc.standardOutput = FileHandle.nullDevice
-      proc.standardError = FileHandle.nullDevice
-      do {
-        try proc.run()
-        proc.waitUntilExit()
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated { self.utilityMessage = "Stopped background Wine processes for this server." }
-        }
-      } catch {
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated {
-            self.stoppedServerIds.remove(serverId)
-            self.settingError = "Could not stop Wine processes: \(error.localizedDescription)"
+      let result = Result {
+        try wineserver.run()
+        wineserver.waitUntilExit()
+      }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          let problem: String
+          switch result {
+          case .failure(let error):
+            problem = error.localizedDescription
+          case .success:
+            let status = wineserver.terminationStatus
+            let exited = wineserver.terminationReason == .exit
+            if exited, status == 0 {
+              self.utilityMessage = "Stopped background Wine processes for this server."
+              return
+            }
+            // wineserver -k exits with 1 when the prefix has no wineserver
+            if exited, status == 1, !self.runningServerIds.contains(serverId) {
+              self.utilityMessage = "No running Wine processes found for this prefix."
+              return
+            }
+            problem = "wineserver ended with status \(status)."
           }
+          self.stoppedServerIds.remove(serverId)
+          self.settingError = "Could not stop Wine processes: \(problem)"
         }
       }
     }
   }
 
+  private enum WineToolError: LocalizedError {
+    case noEngine, noPrefix
+
+    var errorDescription: String? {
+      switch self {
+      case .noEngine: "Wine engine is not installed yet. Launch or install a server first."
+      case .noPrefix: "Wine prefix has not been created for this server yet."
+      }
+    }
+  }
+
+  private func wineTool(_ name: String, _ arguments: [String], serverId: String) throws -> Process {
+    let appSupport = status.appSupport as NSString
+    let tool = appSupport.appendingPathComponent("engines/\(status.engineId)/bin/\(name)")
+    let prefix = appSupport.appendingPathComponent("servers/\(serverId)/prefix")
+    guard FileManager.default.isExecutableFile(atPath: tool) else { throw WineToolError.noEngine }
+    guard FileManager.default.fileExists(atPath: prefix) else { throw WineToolError.noPrefix }
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: tool)
+    proc.arguments = arguments
+    proc.environment = Self.cleanWineEnvironment(home: SystemStatus.effectiveHome(), prefix: prefix)
+    proc.standardInput = FileHandle.nullDevice
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    return proc
+  }
+
+  // Mirrors wine_in_prefix in swg.sh
   private static func cleanWineEnvironment(home: String, prefix: String) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
-    for key in ["WINELOADER", "WINESERVER", "WINEDLLOVERRIDES", "WINEDLLPATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
+    for key in [
+      "WINELOADER", "WINESERVER", "WINEDLLPATH", "DYLD_FALLBACK_LIBRARY_PATH",
+      "SWG_APP_ICON", "SWG_APP_NAME", "SWG_APP_BUNDLE", "SWG_APP_BUNDLE_ID",
+    ] {
       env.removeValue(forKey: key)
     }
     env["HOME"] = home
@@ -1020,7 +1057,21 @@ final class ServerStore {
   }
 
   func cancel() {
-    process?.terminate()
+    guard let process, process.isRunning else { return }
+    Self.signalTree(process, SIGTERM)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Self.signalTree(process, SIGKILL) }
+  }
+
+  // Foundation starts a Process as the leader of its own process group, so downloads and
+  // installers started by swg.sh are in it too.
+  private nonisolated static func signalTree(_ process: Process, _ signal: Int32) {
+    let pid = process.processIdentifier
+    if process.isRunning {
+      if getpgid(pid) != pid || kill(-pid, signal) != 0 { kill(pid, signal) }
+    } else if getpgid(pid) == -1 {
+      // The leader is gone and its pid is unused: any group with this id is what it left behind
+      kill(-pid, signal)
+    }
   }
 
   func clearOperationFeedback() {
@@ -1036,18 +1087,17 @@ final class ServerStore {
     _ kind: OperationKind,
     arguments: [String],
     serverId: String? = nil,
-    onSuccess: (() -> Void)? = nil
+    onSuccess: (@MainActor () async -> String?)? = nil
   ) {
     guard !isBusy else { return }
     let runId = UUID()
     activeOperationId = runId
+    logOperationId = runId
     phase = .working(kind)
     stepIndex = nil
     step = kind.title + "…"
     progress = nil
     log = []
-    warnings = []
-    lastCandidates = []
     lastCreatedId = nil
     lastError = nil
     doneMessage = nil
@@ -1067,9 +1117,7 @@ final class ServerStore {
     proc.standardOutput = pipe
     proc.standardError = pipe
 
-    let pipeDrained = DispatchGroup()
-    pipeDrained.enter()
-
+    let drained = DispatchSemaphore(value: 0)
     let reader = LineReader { [weak self] line in
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.handle(line, kind: kind, runId: runId, serverId: serverId) }
@@ -1080,22 +1128,29 @@ final class ServerStore {
       if data.isEmpty {
         handle.readabilityHandler = nil
         reader.finish()
-        pipeDrained.leave()
+        drained.signal()
       } else {
         reader.feed(data)
       }
     }
     proc.terminationHandler = { [weak self] p in
       let exitCode = p.terminationStatus
-      pipeDrained.notify(queue: .main) {
-        MainActor.assumeIsolated {
-          self?.finishOperation(
-            runId: runId,
-            kind: kind,
-            serverId: serverId,
-            exitCode: exitCode,
-            onSuccess: onSuccess
-          )
+      DispatchQueue.global(qos: .userInitiated).async {
+        // A process that outlives swg.sh can hold the pipe open, so don't wait for its end for good
+        if drained.wait(timeout: .now() + 2) == .timedOut {
+          pipe.fileHandleForReading.readabilityHandler = nil
+          reader.finish()
+        }
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            self?.finishOperation(
+              runId: runId,
+              kind: kind,
+              serverId: serverId,
+              exitCode: exitCode,
+              onSuccess: onSuccess
+            )
+          }
         }
       }
     }
@@ -1105,31 +1160,35 @@ final class ServerStore {
       process = proc
     } catch {
       pipe.fileHandleForReading.readabilityHandler = nil
-      pipeDrained.leave()
       activeOperationId = nil
       phase = .failed(kind, "Could not start backend: \(error.localizedDescription)")
     }
   }
 
+  private static func logText(_ line: String) -> String? {
+    if line.isEmpty || line.hasPrefix("@phase ") || line.hasPrefix("@progress ") { return nil }
+    for (tag, mark) in [("@step ", "▸ "), ("@warn ", "⚠︎ "), ("@error ", "✕ "), ("@done ", "✓ ")]
+    where line.hasPrefix(tag) {
+      return mark + String(line.dropFirst(tag.count))
+    }
+    return line
+  }
+
   private func handle(_ line: String, kind: OperationKind, runId: UUID, serverId: String?) {
+    // A detached game session writes to the log only until another operation starts its own
+    if logOperationId == runId, let text = Self.logText(line) { log.append(text) }
     guard activeOperationId == runId else {
-      // Detached running game session: keep appending output to the log and remember any failure message.
-      if line.hasPrefix("@error "), let sid = serverId {
-        let err = String(line.dropFirst(7))
-        launchErrors[sid] = err
-        log.append("✕ " + err)
-      } else if !line.isEmpty {
-        if let sid = serverId, !line.hasPrefix("@") {
-          launchMessages[sid] = line
-        }
-        log.append(line)
+      guard let sid = serverId, runningServerIds.contains(sid) else { return }
+      if line.hasPrefix("@error ") {
+        launchErrors[sid] = String(line.dropFirst(7))
+      } else if !line.isEmpty, !line.hasPrefix("@") {
+        launchMessages[sid] = line
       }
       return
     }
     if line.hasPrefix("@step ") {
       step = String(line.dropFirst(6))
       progress = nil
-      log.append("▸ " + step)
     } else if line.hasPrefix("@phase ") {
       let maxSteps = max(1, currentSteps(for: kind).count)
       if let n = Int(line.dropFirst(7).trimmingCharacters(in: .whitespaces)), n >= 1, n <= maxSteps {
@@ -1146,6 +1205,7 @@ final class ServerStore {
           step = ""
           stepIndex = nil
           progress = nil
+          refresh()
           onIdle?()
         }
       }
@@ -1158,25 +1218,12 @@ final class ServerStore {
         let label = parts[1..<(parts.count - 2)].joined(separator: " ")
         progress = TransferProgress(label: label, done: done, total: total)
       }
-    } else if line.hasPrefix("@warn ") {
-      let text = String(line.dropFirst(6))
-      warnings.append(text)
-      log.append("⚠︎ " + text)
     } else if line.hasPrefix("@error ") {
       lastError = String(line.dropFirst(7))
-      log.append("✕ " + lastError!)
     } else if line.hasPrefix("@done ") {
       doneMessage = String(line.dropFirst(6))
-      log.append("✓ " + doneMessage!)
     } else if line.hasPrefix("id=") {
       lastCreatedId = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
-      log.append(line)
-    } else if line.hasPrefix("candidate=") {
-      let candidate = String(line.dropFirst(10)).trimmingCharacters(in: .whitespacesAndNewlines)
-      if !candidate.isEmpty { lastCandidates.append(candidate) }
-      log.append(line)
-    } else if !line.isEmpty {
-      log.append(line)
     }
   }
 
@@ -1185,7 +1232,7 @@ final class ServerStore {
     kind: OperationKind,
     serverId: String?,
     exitCode: Int32,
-    onSuccess: (() -> Void)?
+    onSuccess: (@MainActor () async -> String?)?
   ) {
     if activeOperationId != runId {
       // Detached game launch session ended.
@@ -1202,67 +1249,31 @@ final class ServerStore {
             err ?? msg ?? "\(name) exited with status \(exitCode). See wine.log in Collect Logs."
           )
         }
-        let scriptURL = script
-        Task { await loadState(scriptURL: scriptURL) }
+        refresh()
       }
       return
     }
     activeOperationId = nil
     process = nil
     progress = nil
-    let succeeded = exitCode == 0
-    if succeeded {
-      phase = .succeeded(kind, doneMessage ?? "Done.")
-    } else {
-      phase = .failed(kind, lastError ?? "Failed (exit status \(exitCode)). Check the log for details.")
-    }
-    let scriptURL = script
+    let backendFailure = exitCode == 0
+      ? nil : lastError ?? "Failed (exit status \(exitCode)). Check the log for details."
+    // The phase stays .working until the follow-up is saved, so nothing else can start in between
     Task {
-      await loadState(scriptURL: scriptURL)
-      if succeeded { onSuccess?() }
+      await loadState()
+      var failure = backendFailure
+      if failure == nil, let onSuccess { failure = await onSuccess() }
+      if let failure {
+        phase = .failed(kind, failure)
+      } else {
+        phase = .succeeded(kind, doneMessage ?? "Done.")
+      }
       onIdle?()
     }
   }
 
-  // MARK: Process capture & property helpers
-
-  static func capture(script: URL, arguments: [String]) async -> String {
-    await withCheckedContinuation { continuation in
-      let process = Process()
-      process.executableURL = URL(fileURLWithPath: "/bin/bash")
-      process.arguments = [script.path] + arguments
-      process.environment = ProcessInfo.processInfo.environment
-      process.standardInput = FileHandle.nullDevice
-      let pipe = Pipe()
-      process.standardOutput = pipe
-      process.standardError = pipe
-      do {
-        try process.run()
-      } catch {
-        continuation.resume(returning: "")
-        return
-      }
-      DispatchQueue.global(qos: .userInitiated).async {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        continuation.resume(returning: String(decoding: data, as: UTF8.self))
-      }
-    }
-  }
-
-  static func extractError(from output: String) -> String? {
-    output.split(separator: "\n")
-      .first { $0.hasPrefix("@error ") }
-      .map { String($0.dropFirst(7)) }
-  }
-
   static func readProperties(_ url: URL) -> [String: String] {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
-    var values: [String: String] = [:]
-    for line in text.split(separator: "\n") {
-      guard let eq = line.firstIndex(of: "=") else { continue }
-      values[String(line[..<eq])] = String(line[line.index(after: eq)...])
-    }
-    return values
+    return parseKeyValues(text)
   }
 }

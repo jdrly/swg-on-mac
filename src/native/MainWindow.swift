@@ -11,28 +11,252 @@ import UniformTypeIdentifiers
 let communityDisclaimer = "SWG on Mac is an unofficial community project and is not affiliated with "
   + "any SWG server, Daybreak, Lucasfilm or Disney."
 
+// MARK: - Shared by the main window, Settings and the Add Server sheet
+
+@MainActor
+enum FilePicker {
+  static func chooseExecutable(title: String, in directory: URL? = nil) -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    if let exe = UTType(filenameExtension: "exe") {
+      panel.allowedContentTypes = [exe]
+    }
+    if let directory { panel.directoryURL = directory }
+    return run(panel, title: title)
+  }
+
+  static func chooseFolder(title: String) -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    return run(panel, title: title)
+  }
+
+  private static func run(_ panel: NSOpenPanel, title: String) -> URL? {
+    panel.title = title
+    panel.allowsMultipleSelection = false
+    return panel.runModal() == .OK ? panel.url : nil
+  }
+}
+
+extension FolderScanner {
+  // NSOpenPanel returns symlink-resolved URLs, so both sides are resolved before comparing.
+  static func relativePath(of file: URL, in directory: URL) -> String? {
+    let root = directory.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+    let full = file.resolvingSymlinksInPath().standardizedFileURL.path
+    return full.hasPrefix(root) ? String(full.dropFirst(root.count)) : nil
+  }
+
+  // A lone executable is assumed to be the launcher unless it is the game client itself.
+  static func suggestedExecutables(in candidates: [String]) -> (launcher: String, directClient: String) {
+    let detected = autoDetect(in: candidates)
+    let sole = candidates.count == 1 && detected.directClient == nil ? candidates[0] : ""
+    return (detected.launcher ?? sole, detected.directClient ?? "")
+  }
+}
+
+struct ExecutablePickerField: View {
+  let title: String
+  let candidates: [String]
+  @Binding var selection: String
+  var enabled = true
+  let onBrowse: () -> Void
+
+  private var options: [String] {
+    let missing = selection.isEmpty || candidates.contains(selection) ? [] : [selection]
+    return (candidates + missing).sorted()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(title)
+          .font(.system(size: 12.5, weight: .semibold))
+          .foregroundStyle(Brand.fg)
+        Spacer()
+        if enabled {
+          Button("Browse…", action: onBrowse)
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Brand.accent)
+            .pointerStyle(.link)
+        }
+      }
+      Picker(title, selection: $selection) {
+        Text("None").tag("")
+        ForEach(options, id: \.self) { rel in
+          Text(rel).tag(rel)
+        }
+      }
+      .labelsHidden()
+      .pickerStyle(.menu)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .disabled(!enabled)
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+struct ResetPrefixRequest {
+  let server: ServerInstance
+  let driveCItems: [String]
+
+  init(server: ServerInstance, appSupport: String) {
+    self.server = server
+    driveCItems = FolderScanner.inspectDriveC(server: server, appSupport: appSupport)
+  }
+}
+
+private struct ResetWinePrefixAlert: ViewModifier {
+  let store: ServerStore
+  @Binding var request: ResetPrefixRequest?
+
+  func body(content: Content) -> some View {
+    content.alert(
+      "Reset Wine Prefix for \(request?.server.displayName ?? "Server")?",
+      isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
+      presenting: request
+    ) { req in
+      if !req.driveCItems.isEmpty && req.server.source == .installer {
+        Button("Preserve Files & Reset", role: .destructive) {
+          request = nil
+          store.resetPrefix(serverId: req.server.id, preserveDriveC: true)
+        }
+      }
+      Button("Reset Prefix", role: .destructive) {
+        request = nil
+        store.resetPrefix(serverId: req.server.id, preserveDriveC: false)
+      }
+      Button("Cancel", role: .cancel) { request = nil }
+    } message: { req in
+      if req.driveCItems.isEmpty {
+        Text(
+          "Rebuilds this server's isolated Wine prefix and clears its shader cache. "
+            + "Your game folder and server settings are kept."
+        )
+      } else {
+        let preview = req.driveCItems.prefix(4).joined(separator: "\n")
+        Text(
+          "Files or launchers were found inside prefix/drive_c/ and will be removed:\n\(preview)\n\n"
+            + (req.server.source == .installer
+              ? "Choose Preserve Files & Reset to move them into your managed game folder first."
+              : "Move any files you want to keep out of drive_c/ before resetting.")
+        )
+      }
+    }
+  }
+}
+
+// The main window and Settings can each have a sheet open, and store.sheetOpen covers both.
+private struct SheetTracking: ViewModifier {
+  let store: ServerStore
+  let window: String
+  let open: Bool
+  @MainActor private static var windowsWithSheets: Set<String> = []
+
+  func body(content: Content) -> some View {
+    content.onChange(of: open) { _, open in
+      if open {
+        Self.windowsWithSheets.insert(window)
+      } else {
+        Self.windowsWithSheets.remove(window)
+      }
+      store.sheetOpen = !Self.windowsWithSheets.isEmpty
+    }
+  }
+}
+
+extension View {
+  func resetWinePrefixAlert(store: ServerStore, request: Binding<ResetPrefixRequest?>) -> some View {
+    modifier(ResetWinePrefixAlert(store: store, request: request))
+  }
+
+  func tracksSheets(store: ServerStore, window: String, open: Bool) -> some View {
+    modifier(SheetTracking(store: store, window: window, open: open))
+  }
+}
+
+struct FeedbackBanner: View {
+  let message: String
+  let failed: Bool
+  var onShowLog: (() -> Void)?
+  let onDismiss: () -> Void
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: failed ? "xmark.circle.fill" : "checkmark.circle.fill")
+        .foregroundStyle(failed ? Brand.bad : Brand.good)
+      Text(message)
+        .font(.system(size: 12))
+        .foregroundStyle(failed ? Brand.fg : Brand.fg2)
+        .lineLimit(failed ? nil : 2)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 6)
+      if let onShowLog {
+        Button("Show Log", action: onShowLog)
+          .buttonStyle(.plain)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(Brand.accent)
+      }
+      Button(action: onDismiss) {
+        Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Brand.fg3)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Dismiss")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 9)
+    .background(Brand.surface, in: .rect(cornerRadius: 6))
+    .overlay(
+      RoundedRectangle(cornerRadius: 6)
+        .strokeBorder(failed ? Brand.bad.opacity(0.6) : Brand.border, lineWidth: 1)
+    )
+  }
+}
+
+struct OperationFeedbackBanner: View {
+  let store: ServerStore
+  let onShowLog: () -> Void
+
+  var body: some View {
+    switch store.phase {
+    case .failed(_, let message):
+      banner(message, failed: true)
+    case .succeeded(let kind, let message) where kind != .launch:
+      banner(message, failed: false)
+    default:
+      EmptyView()
+    }
+  }
+
+  private func banner(_ message: String, failed: Bool) -> some View {
+    FeedbackBanner(
+      message: message,
+      failed: failed,
+      onShowLog: store.log.isEmpty ? nil : onShowLog,
+      onDismiss: { store.clearOperationFeedback() }
+    )
+  }
+}
+
+// MARK: - Main view
+
 struct MainView: View {
-  @Bindable var store: ServerStore
+  let store: ServerStore
   @Environment(\.openWindow) private var openWindow
 
   @State private var addSheetRequest: AddSheetRequest?
   @State private var showLogSheet = false
   @State private var executableSheetServer: ServerInstance?
   @State private var pendingRemoveServer: ServerInstance?
-  @State private var pendingReset: ResetRequest?
-  @State private var dropTargeted = false
+  @State private var pendingReset: ResetPrefixRequest?
 
   struct AddSheetRequest: Identifiable {
     let id = UUID()
     let mode: AddServerMode
     let installerURL: URL?
     let folderURL: URL?
-  }
-
-  struct ResetRequest: Identifiable {
-    let id = UUID()
-    let server: ServerInstance
-    let driveCItems: [String]
   }
 
   static let wideWidth: CGFloat = 840
@@ -64,7 +288,7 @@ struct MainView: View {
     }
     .background { OrbitalBackground() }
     .frame(minWidth: 560, minHeight: 580)
-    .animation(.smooth, value: store.servers.isEmpty && store.unreadableServers.isEmpty)
+    .animation(.smooth, value: isFirstRun)
     .animation(.smooth, value: store.phase)
     .animation(.smooth, value: store.runningServerIds)
     .sheet(item: $addSheetRequest) { req in
@@ -93,12 +317,12 @@ struct MainView: View {
       pendingRemoveServer = nil
       pendingReset = nil
     }
-    .onChange(
-      of: addSheetRequest != nil || showLogSheet || executableSheetServer != nil
+    .tracksSheets(
+      store: store,
+      window: "main",
+      open: addSheetRequest != nil || showLogSheet || executableSheetServer != nil
         || pendingRemoveServer != nil || pendingReset != nil
-    ) { _, open in
-      store.sheetOpen = open
-    }
+    )
     .alert(
       "Remove \(pendingRemoveServer?.displayName ?? "Server")?",
       isPresented: Binding(get: { pendingRemoveServer != nil }, set: { if !$0 { pendingRemoveServer = nil } }),
@@ -133,38 +357,7 @@ struct MainView: View {
         )
       }
     }
-    .alert(
-      "Reset Wine Prefix for \(pendingReset?.server.displayName ?? "Server")?",
-      isPresented: Binding(get: { pendingReset != nil }, set: { if !$0 { pendingReset = nil } }),
-      presenting: pendingReset
-    ) { req in
-      if !req.driveCItems.isEmpty && req.server.source == .installer {
-        Button("Preserve Files & Reset", role: .destructive) {
-          pendingReset = nil
-          store.resetPrefix(serverId: req.server.id, preserveDriveC: true)
-        }
-      }
-      Button("Reset Prefix", role: .destructive) {
-        pendingReset = nil
-        store.resetPrefix(serverId: req.server.id, preserveDriveC: false)
-      }
-      Button("Cancel", role: .cancel) { pendingReset = nil }
-    } message: { req in
-      if req.driveCItems.isEmpty {
-        Text(
-          "Rebuilds this server's isolated Wine prefix and clears its shader cache. "
-            + "Your game folder and server settings are kept."
-        )
-      } else {
-        let preview = req.driveCItems.prefix(4).joined(separator: "\n")
-        Text(
-          "Files or launchers were found inside prefix/drive_c/ and will be removed:\n\(preview)\n\n"
-            + (req.server.source == .installer
-              ? "Choose Preserve Files & Reset to move them into your managed game folder first."
-              : "Move any files you want to keep out of drive_c/ before resetting.")
-        )
-      }
-    }
+    .resetWinePrefixAlert(store: store, request: $pendingReset)
   }
 
   // MARK: Wide vs narrow body
@@ -182,56 +375,20 @@ struct MainView: View {
         }
         .frame(width: 390, alignment: .topLeading)
 
-        FirstRunCard(
-          store: store,
-          dropTargeted: $dropTargeted,
-          onChooseInstaller: chooseInstallerForNewServer,
-          onDropInstaller: openInstallerSheet(with:),
-          onLinkFolder: chooseFolderForLink,
-          onShowLog: { showLogSheet = true }
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        firstRunCard
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       }
     } else {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 16) {
-          ServersPanel(store: store, onAddServer: {
-            addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
-          })
+          ServersPanel(store: store, onAddServer: openAddServerSheet)
           Spacer(minLength: 0)
           ThisMacPanel(status: store.status)
         }
         .frame(width: 390, alignment: .topLeading)
 
-        if let selected = store.activeServer {
-          SelectedServerPanel(
-            store: store,
-            server: selected,
-            onOpenSettings: {
-              store.settingsServerId = selected.id
-              openWindow(id: "settings")
-            },
-            onOpenFolder: { openGameFolder(for: selected) },
-            onRunInstaller: { chooseInstallerForExistingServer(selected) },
-            onRemove: { pendingRemoveServer = selected },
-            onChangeExecutable: { executableSheetServer = selected },
-            onResetPrefix: { requestResetPrefix(for: selected) },
-            onShowLog: { showLogSheet = true }
-          )
+        serverDetail
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else if !store.unreadableServers.isEmpty {
-          UnreadableServersPanel(
-            servers: store.unreadableServers,
-            serversPath: (store.status.appSupport as NSString).appendingPathComponent("servers"),
-            onAddServer: {
-              addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
-            }
-          )
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else {
-          LoadingPanel()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
       }
     }
   }
@@ -239,63 +396,66 @@ struct MainView: View {
   @ViewBuilder private var mainBodyNarrow: some View {
     if isFirstRun {
       VStack(alignment: .leading, spacing: 18) {
-        FirstRunCard(
-          store: store,
-          dropTargeted: $dropTargeted,
-          onChooseInstaller: chooseInstallerForNewServer,
-          onDropInstaller: openInstallerSheet(with:),
-          onLinkFolder: chooseFolderForLink,
-          onShowLog: { showLogSheet = true }
-        )
+        firstRunCard
         ThisMacPanel(status: store.status)
         IncludedCapabilities()
       }
     } else {
       VStack(alignment: .leading, spacing: 18) {
-        ServersPanel(store: store, onAddServer: {
-          addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
-        })
-        if let selected = store.activeServer {
-          SelectedServerPanel(
-            store: store,
-            server: selected,
-            onOpenSettings: {
-              store.settingsServerId = selected.id
-              openWindow(id: "settings")
-            },
-            onOpenFolder: { openGameFolder(for: selected) },
-            onRunInstaller: { chooseInstallerForExistingServer(selected) },
-            onRemove: { pendingRemoveServer = selected },
-            onChangeExecutable: { executableSheetServer = selected },
-            onResetPrefix: { requestResetPrefix(for: selected) },
-            onShowLog: { showLogSheet = true }
-          )
-        } else if !store.unreadableServers.isEmpty {
-          UnreadableServersPanel(
-            servers: store.unreadableServers,
-            serversPath: (store.status.appSupport as NSString).appendingPathComponent("servers"),
-            onAddServer: {
-              addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
-            }
-          )
-        }
+        ServersPanel(store: store, onAddServer: openAddServerSheet)
+        serverDetail
         ThisMacPanel(status: store.status)
       }
     }
   }
 
+  private var firstRunCard: some View {
+    FirstRunCard(
+      store: store,
+      onChooseInstaller: chooseInstallerForNewServer,
+      onDropInstaller: openInstallerSheet(with:),
+      onLinkFolder: chooseFolderForLink,
+      onShowLog: { showLogSheet = true }
+    )
+  }
+
+  @ViewBuilder private var serverDetail: some View {
+    if let selected = store.activeServer {
+      SelectedServerPanel(
+        store: store,
+        server: selected,
+        onOpenSettings: {
+          store.settingsServerId = selected.id
+          openWindow(id: "settings")
+        },
+        onOpenFolder: { openGameFolder(for: selected) },
+        onRunInstaller: { chooseInstallerForExistingServer(selected) },
+        onRemove: { pendingRemoveServer = selected },
+        onChangeExecutable: { executableSheetServer = selected },
+        onResetPrefix: {
+          pendingReset = ResetPrefixRequest(server: selected, appSupport: store.status.appSupport)
+        },
+        onShowLog: { showLogSheet = true }
+      )
+    } else if !store.unreadableServers.isEmpty {
+      UnreadableServersPanel(
+        store: store,
+        onAddServer: openAddServerSheet,
+        onShowLog: { showLogSheet = true }
+      )
+    } else {
+      LoadingPanel()
+    }
+  }
+
   // MARK: Actions
 
+  private func openAddServerSheet() {
+    addSheetRequest = AddSheetRequest(mode: .installer, installerURL: nil, folderURL: nil)
+  }
+
   private func chooseInstallerForNewServer() {
-    let panel = NSOpenPanel()
-    panel.title = "Choose Server Windows Installer (.exe)"
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    if let exe = UTType(filenameExtension: "exe") {
-      panel.allowedContentTypes = [exe]
-    }
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = FilePicker.chooseExecutable(title: "Choose Server Windows Installer (.exe)") {
       openInstallerSheet(with: url)
     }
   }
@@ -305,42 +465,28 @@ struct MainView: View {
   }
 
   private func chooseFolderForLink() {
-    let panel = NSOpenPanel()
-    panel.title = "Link Existing Folder"
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = FilePicker.chooseFolder(title: "Link Existing Folder") {
       addSheetRequest = AddSheetRequest(mode: .linkFolder, installerURL: nil, folderURL: url)
     }
   }
 
   private func chooseInstallerForExistingServer(_ server: ServerInstance) {
-    let panel = NSOpenPanel()
-    panel.title = "Run Installer in \(server.displayName)"
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    if let exe = UTType(filenameExtension: "exe") {
-      panel.allowedContentTypes = [exe]
-    }
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = FilePicker.chooseExecutable(title: "Run Installer in \(server.displayName)") {
       store.runInstallerExisting(serverId: server.id, installerPath: url.path)
     }
   }
 
   private func openGameFolder(for server: ServerInstance) {
     let path = server.resolvedGamePath(appSupport: store.status.appSupport)
-    guard !path.isEmpty else { return }
-    let url = URL(fileURLWithPath: path)
-    if FileManager.default.fileExists(atPath: path) {
-      NSWorkspace.shared.open(url)
+    store.settingError = nil
+    if path.isEmpty {
+      store.settingError = "No game folder is configured for \(server.displayName)."
+    } else if !FileManager.default.fileExists(atPath: path) {
+      store.settingError = "Game folder not found at \(FolderScanner.abbreviateHome(path)). "
+        + "It may have been moved, or its drive is not connected."
+    } else if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) {
+      store.settingError = "Could not open \(FolderScanner.abbreviateHome(path)) in Finder."
     }
-  }
-
-  private func requestResetPrefix(for server: ServerInstance) {
-    let items = FolderScanner.inspectDriveC(server: server, appSupport: store.status.appSupport)
-    pendingReset = ResetRequest(server: server, driveCItems: items)
   }
 }
 
@@ -375,7 +521,14 @@ private struct HeroHeader: View {
 
       HStack(spacing: 8) {
         #if SWG_DEV
-        DevBuildBadge(version: store.appVersion)
+        Chip(
+          text: "Dev build · \(store.appVersion)",
+          symbol: "hammer",
+          tint: Brand.warning,
+          fill: Brand.warningSoft,
+          stroke: Brand.warning
+        )
+        .help("Development build. Debug Logging is on by default and automatic update checks are off.")
         #endif
         Button {
           showDisclaimer.toggle()
@@ -430,23 +583,6 @@ private struct HeroHeader: View {
   }
 }
 
-#if SWG_DEV
-private struct DevBuildBadge: View {
-  let version: String
-
-  var body: some View {
-    Chip(
-      text: "Dev build · \(version)",
-      symbol: "hammer",
-      tint: Brand.warning,
-      fill: Brand.warningSoft,
-      stroke: Brand.warning
-    )
-    .help("Development build. Debug Logging is on by default and automatic update checks are off.")
-  }
-}
-#endif
-
 // MARK: - Left column: Servers panel & This Mac grid
 
 private struct ServersPanel: View {
@@ -489,6 +625,8 @@ private struct ServersPanel: View {
             launchable: server.isLaunchable
           ) {
             store.selectServer(server.id)
+            store.settingError = nil
+            store.utilityMessage = nil
           }
         }
         ForEach(Array(store.unreadableServers.enumerated()), id: \.element.id) { index, broken in
@@ -595,8 +733,8 @@ private struct ThisMacPanel: View {
     VStack(alignment: .leading, spacing: 8) {
       SectionLabel(title: "THIS MAC") {
         HUDNote(
-          text: status.allGood ? "ALL GOOD" : "CHECK SETUP",
-          color: status.allGood ? Brand.fg3 : Brand.warning
+          text: status.rosettaInstalled ? "ALL GOOD" : "CHECK SETUP",
+          color: status.rosettaInstalled ? Brand.fg3 : Brand.warning
         )
       }
 
@@ -614,6 +752,7 @@ private struct ThisMacPanel: View {
             pip: status.rosettaInstalled ? Brand.good : Brand.bad
           )
         }
+        .fixedSize(horizontal: false, vertical: true)
         Divider().overlay(Brand.border)
         HStack(spacing: 0) {
           specCell(
@@ -628,6 +767,7 @@ private struct ThisMacPanel: View {
             pip: status.mullionSupported ? Brand.good : Brand.warning
           )
         }
+        .fixedSize(horizontal: false, vertical: true)
       }
       .brandPanel(cornerRadius: 8)
       .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -711,18 +851,18 @@ private struct SelectedServerPanel: View {
   let onResetPrefix: () -> Void
   let onShowLog: () -> Void
 
+  private struct PlayPrerequisite {
+    let chip: String
+    let message: String
+    var action: (title: String, run: () -> Void)?
+  }
+
   private var mismatch: Bool { store.prefixMismatch(for: server) }
   private var isPlaying: Bool { store.isPlaying(serverId: server.id) }
-
-  private var canPlay: Bool {
-    !store.isBusy && !isPlaying && server.isLaunchable && store.status.appleSilicon
-      && store.status.rosettaInstalled && !mismatch
-      && (server.driver == .d9mt || store.status.mullionSupported)
-  }
+  private var canPlay: Bool { !store.isBusy && !isPlaying && playPrerequisite == nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      // Server name + status chip
       HStack(alignment: .center, spacing: 12) {
         Text(server.displayName)
           .font(.system(size: 22, weight: .bold))
@@ -733,10 +873,11 @@ private struct SelectedServerPanel: View {
         statusChip
       }
 
-      // Primary action, active game session bar, or live operation progress
       if case .working(let kind) = store.phase {
         OperationProgressCard(store: store, kind: kind, onShowLog: onShowLog)
-      } else if isPlaying {
+      }
+
+      if isPlaying {
         HStack(spacing: 10) {
           StatusPip(color: Brand.good, size: 7)
           VStack(alignment: .leading, spacing: 2) {
@@ -766,7 +907,7 @@ private struct SelectedServerPanel: View {
         .padding(.vertical, 12)
         .background(Brand.surface, in: .rect(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.borderStrong, lineWidth: 1))
-      } else {
+      } else if !store.isBusy {
         VStack(alignment: .leading, spacing: 10) {
           Button {
             store.launch(serverId: server.id)
@@ -786,17 +927,12 @@ private struct SelectedServerPanel: View {
               Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(Brand.warning)
-              Text(prerequisite)
+              Text(prerequisite.message)
                 .font(.system(size: 12))
                 .foregroundStyle(Brand.fg2)
               Spacer(minLength: 4)
-              if !server.isLaunchable {
-                Button("Choose Executable…", action: onChangeExecutable)
-                  .buttonStyle(.plain)
-                  .font(.system(size: 12, weight: .semibold))
-                  .foregroundStyle(Brand.accent)
-              } else if mismatch {
-                Button("Reset Prefix…", action: onResetPrefix)
+              if let action = prerequisite.action {
+                Button(action.title, action: action.run)
                   .buttonStyle(.plain)
                   .font(.system(size: 12, weight: .semibold))
                   .foregroundStyle(Brand.accent)
@@ -809,10 +945,14 @@ private struct SelectedServerPanel: View {
         }
       }
 
-      // Inline completion or error banner
-      operationFeedbackBanner
+      OperationFeedbackBanner(store: store, onShowLog: onShowLog)
+      if let error = store.settingError {
+        FeedbackBanner(message: error, failed: true, onDismiss: { store.settingError = nil })
+      }
+      if let note = store.utilityMessage {
+        FeedbackBanner(message: note, failed: false, onDismiss: { store.utilityMessage = nil })
+      }
 
-      // Secondary actions row
       HStack(spacing: 0) {
         secondaryAction(symbol: "slider.horizontal.3", title: "Settings", disabled: store.isBusy, action: onOpenSettings)
         Spacer(minLength: 8)
@@ -829,12 +969,10 @@ private struct SelectedServerPanel: View {
       }
       .padding(.horizontal, 4)
 
-      // Server Specs card
       serverSpecsCard
 
       Spacer(minLength: 0)
 
-      // Bottom Game Mode / shader cache note
       HStack(spacing: 8) {
         Image(systemName: "info.circle")
           .font(.system(size: 12.5))
@@ -851,10 +989,9 @@ private struct SelectedServerPanel: View {
 
   private var statusChip: some View {
     let (label, pip): (String, Color) = {
-      if store.isBusy { return ("Working", Brand.accent) }
       if isPlaying { return ("Running", Brand.good) }
-      if mismatch { return ("Prefix Mismatch", Brand.warning) }
-      if !server.isLaunchable { return ("Setup Needed", Brand.warning) }
+      if store.isBusy { return ("Working", Brand.accent) }
+      if let prerequisite = playPrerequisite { return (prerequisite.chip, Brand.warning) }
       return ("Ready", Brand.good)
     }()
     return Chip(
@@ -868,74 +1005,34 @@ private struct SelectedServerPanel: View {
     )
   }
 
-  private var playPrerequisite: String? {
-    if !store.status.appleSilicon { return "SWG on Mac requires an Apple Silicon Mac." }
-    if !store.status.rosettaInstalled { return "Install Rosetta 2 to run the x86_64 Wine engine." }
+  private var playPrerequisite: PlayPrerequisite? {
+    if !store.status.rosettaInstalled {
+      return PlayPrerequisite(
+        chip: "Rosetta Needed",
+        message: "Install Rosetta 2 to run the x86_64 Wine engine."
+      )
+    }
     if server.driver == .mullion && !store.status.mullionSupported {
-      return "DirectX 12 (Mullion) requires macOS 26.4 or later. Switch to d9mt to play on this Mac."
+      return PlayPrerequisite(
+        chip: "Driver Unsupported",
+        message: "DirectX 12 (Mullion) requires macOS 26.4 or later. Switch to d9mt to play on this Mac."
+      )
     }
-    if mismatch { return "This server's Wine prefix does not match the active engine." }
-    if !server.isLaunchable { return "No launcher or direct game client executable is configured yet." }
+    if mismatch {
+      return PlayPrerequisite(
+        chip: "Prefix Mismatch",
+        message: "This server's Wine prefix does not match the active engine.",
+        action: ("Reset Prefix…", onResetPrefix)
+      )
+    }
+    if !server.isLaunchable {
+      return PlayPrerequisite(
+        chip: "Setup Needed",
+        message: "No launcher or direct game client executable is configured yet.",
+        action: ("Choose Executable…", onChangeExecutable)
+      )
+    }
     return nil
-  }
-
-  @ViewBuilder private var operationFeedbackBanner: some View {
-    switch store.phase {
-    case .failed(_, let message):
-      HStack(spacing: 8) {
-        Image(systemName: "xmark.circle.fill")
-          .foregroundStyle(Brand.bad)
-        Text(message)
-          .font(.system(size: 12))
-          .foregroundStyle(Brand.fg)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 6)
-        if !store.log.isEmpty {
-          Button("Show Log", action: onShowLog)
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Brand.accent)
-        }
-        Button {
-          store.clearOperationFeedback()
-        } label: {
-          Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Brand.fg3)
-        }
-        .buttonStyle(.plain)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .background(Brand.surface, in: .rect(cornerRadius: 6))
-      .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.bad.opacity(0.6), lineWidth: 1))
-    case .succeeded(let kind, let message) where kind != .launch:
-      HStack(spacing: 8) {
-        Image(systemName: "checkmark.circle.fill")
-          .foregroundStyle(Brand.good)
-        Text(message)
-          .font(.system(size: 12))
-          .foregroundStyle(Brand.fg2)
-          .lineLimit(2)
-        Spacer(minLength: 6)
-        if !store.log.isEmpty {
-          Button("Show Log", action: onShowLog)
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Brand.accent)
-        }
-        Button {
-          store.clearOperationFeedback()
-        } label: {
-          Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Brand.fg3)
-        }
-        .buttonStyle(.plain)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .background(Brand.surface, in: .rect(cornerRadius: 6))
-      .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.border, lineWidth: 1))
-    default:
-      EmptyView()
-    }
   }
 
   private func secondaryAction(
@@ -965,88 +1062,78 @@ private struct SelectedServerPanel: View {
       && (targetDriver == .d9mt || store.status.mullionSupported)
 
     return VStack(spacing: 0) {
-      // Graphics driver row
-      HStack {
-        Text("Graphics driver")
-          .font(.system(size: 12.5))
-          .foregroundStyle(Brand.fg2)
-        Spacer(minLength: 10)
-        HStack(spacing: 10) {
-          Text(server.driver.displayName)
-            .font(.mono(11.5, .medium))
-            .foregroundStyle(Brand.fg)
-          Button("Switch") {
-            store.setServerSetting(serverId: server.id, key: "driver", value: targetDriver.rawValue)
-          }
-          .buttonStyle(.plain)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(canSwitchDriver ? Brand.accent : Brand.fg3)
-          .disabled(!canSwitchDriver)
-          .help(
-            targetDriver == .mullion && !store.status.mullionSupported
-              ? "DirectX 12 (Mullion) requires macOS 26.4 or later."
-              : "Switch to \(targetDriver.displayName)"
-          )
-          .pointerStyle(canSwitchDriver ? .link : .default)
-        }
+      specRow(
+        "Graphics driver",
+        value: server.driver.displayName,
+        button: "Switch",
+        enabled: canSwitchDriver,
+        help: targetDriver == .mullion && !store.status.mullionSupported
+          ? "DirectX 12 (Mullion) requires macOS 26.4 or later."
+          : "Switch to \(targetDriver.displayName)"
+      ) {
+        store.setServerSetting(serverId: server.id, key: "driver", value: targetDriver.rawValue)
       }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
 
       Divider().overlay(Brand.border)
 
-      // Launcher / direct client row
-      HStack {
-        Text(server.usingDirectClient ? "Direct client" : "Launcher")
-          .font(.system(size: 12.5))
-          .foregroundStyle(Brand.fg2)
-        Spacer(minLength: 10)
-        HStack(spacing: 10) {
-          Text(server.activeExecutable ?? "Not configured")
-            .font(.mono(11.5, .medium))
-            .foregroundStyle(server.activeExecutable != nil ? Brand.fg : Brand.warning)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Button("Change…", action: onChangeExecutable)
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(store.isBusy || isPlaying ? Brand.fg3 : Brand.accent)
-            .disabled(store.isBusy || isPlaying)
-            .pointerStyle(store.isBusy || isPlaying ? .default : .link)
-        }
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
+      specRow(
+        server.usingDirectClient ? "Direct client" : "Launcher",
+        value: server.activeExecutable ?? "Not configured",
+        warning: server.activeExecutable == nil,
+        button: "Change…",
+        enabled: !store.isBusy && !isPlaying,
+        action: onChangeExecutable
+      )
 
       Divider().overlay(Brand.border)
 
-      // Wine prefix row
-      HStack {
-        Text("Wine prefix")
-          .font(.system(size: 12.5))
-          .foregroundStyle(Brand.fg2)
-        Spacer(minLength: 10)
-        Text(prefixSummary)
-          .font(.mono(11.5, .medium))
-          .foregroundStyle(mismatch ? Brand.warning : Brand.fg)
-          .lineLimit(1)
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
+      specRow(
+        "Wine prefix",
+        value: mismatch ? "Engine mismatch (reset required)" : "Isolated (\(store.status.shortEngineTitle))",
+        warning: mismatch
+      )
     }
     .background(Brand.surface, in: .rect(cornerRadius: 6))
     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.border, lineWidth: 1))
   }
 
-  private var prefixSummary: String {
-    if mismatch { return "Engine mismatch (reset required)" }
-    return "Isolated (\(store.status.shortEngineTitle))"
+  private func specRow(
+    _ label: String,
+    value: String,
+    warning: Bool = false,
+    button: String? = nil,
+    enabled: Bool = true,
+    help: String = "",
+    action: @escaping () -> Void = {}
+  ) -> some View {
+    HStack(spacing: 10) {
+      Text(label)
+        .font(.system(size: 12.5))
+        .foregroundStyle(Brand.fg2)
+      Spacer(minLength: 0)
+      Text(value)
+        .font(.mono(11.5, .medium))
+        .foregroundStyle(warning ? Brand.warning : Brand.fg)
+        .lineLimit(1)
+        .truncationMode(.middle)
+      if let button {
+        Button(button, action: action)
+          .buttonStyle(.plain)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(enabled ? Brand.accent : Brand.fg3)
+          .disabled(!enabled)
+          .help(help)
+          .pointerStyle(enabled ? .link : .default)
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 11)
   }
 }
 
 // MARK: - Live @phase / @step / @progress card
 
-private struct OperationProgressCard: View {
+struct OperationProgressCard: View {
   let store: ServerStore
   let kind: ServerStore.OperationKind
   let onShowLog: () -> Void
@@ -1118,11 +1205,11 @@ private struct OperationProgressCard: View {
 
 private struct FirstRunCard: View {
   let store: ServerStore
-  @Binding var dropTargeted: Bool
   let onChooseInstaller: () -> Void
   let onDropInstaller: @MainActor (URL) -> Void
   let onLinkFolder: () -> Void
   let onShowLog: () -> Void
+  @State private var dropTargeted = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -1145,26 +1232,7 @@ private struct FirstRunCard: View {
         .pointerStyle(.link)
       }
 
-      if case .failed(_, let message) = store.phase {
-        HStack(spacing: 8) {
-          Image(systemName: "xmark.circle.fill").foregroundStyle(Brand.bad)
-          Text(message)
-            .font(.system(size: 12))
-            .foregroundStyle(Brand.fg)
-            .fixedSize(horizontal: false, vertical: true)
-          Spacer(minLength: 6)
-          if !store.log.isEmpty {
-            Button("Show Log", action: onShowLog)
-              .buttonStyle(.plain)
-              .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(Brand.accent)
-          }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Brand.surface, in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Brand.bad.opacity(0.6), lineWidth: 1))
-      }
+      OperationFeedbackBanner(store: store, onShowLog: onShowLog)
 
       Spacer(minLength: 0)
 
@@ -1208,25 +1276,21 @@ private struct FirstRunCard: View {
     )
     .contentShape(Rectangle())
     .onTapGesture { onChooseInstaller() }
-    .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-      guard let item = providers.first else { return false }
-      item.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
-        let url: URL? = {
-          if let data = data as? Data { return URL(dataRepresentation: data, relativeTo: nil) }
-          return data as? URL
-        }()
-        guard let url, url.pathExtension.lowercased() == "exe" else { return }
-        Task { @MainActor in onDropInstaller(url) }
-      }
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first(where: { $0.isFileURL && $0.pathExtension.lowercased() == "exe" })
+      else { return false }
+      onDropInstaller(url)
       return true
+    } isTargeted: {
+      dropTargeted = $0
     }
   }
 }
 
 private struct UnreadableServersPanel: View {
-  let servers: [ServerStore.UnreadableServer]
-  let serversPath: String
+  let store: ServerStore
   let onAddServer: () -> Void
+  let onShowLog: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -1248,7 +1312,7 @@ private struct UnreadableServersPanel: View {
       .fixedSize(horizontal: false, vertical: true)
 
       VStack(alignment: .leading, spacing: 8) {
-        ForEach(servers) { item in
+        ForEach(store.unreadableServers) { item in
           VStack(alignment: .leading, spacing: 2) {
             Text(item.id)
               .font(.mono(12, .semibold))
@@ -1265,17 +1329,25 @@ private struct UnreadableServersPanel: View {
         }
       }
 
+      if case .working(let kind) = store.phase {
+        OperationProgressCard(store: store, kind: kind, onShowLog: onShowLog)
+      }
+      OperationFeedbackBanner(store: store, onShowLog: onShowLog)
+
       Spacer(minLength: 0)
 
       HStack(spacing: 10) {
         Button("Open Servers Folder") {
-          NSWorkspace.shared.open(URL(fileURLWithPath: serversPath))
+          NSWorkspace.shared.open(
+            URL(fileURLWithPath: store.status.appSupport).appendingPathComponent("servers")
+          )
         }
         .buttonStyle(BrandSecondaryButtonStyle(minHeight: 38))
         .pointerStyle(.link)
 
         Button("ADD SERVER…", action: onAddServer)
           .buttonStyle(BrandPrimaryButtonStyle(minHeight: 38, fontSize: 12.5, letterSpacing: 1.5))
+          .disabled(store.isBusy)
           .pointerStyle(.link)
       }
     }
@@ -1292,7 +1364,7 @@ private struct LoadingPanel: View {
         .font(.system(size: 13))
         .foregroundStyle(Brand.fg2)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
     .brandPanel(cornerRadius: 8)
   }
 }
@@ -1335,7 +1407,7 @@ private struct WindowFooter: View {
 // MARK: - Executable picker sheet (post-install or Change…)
 
 private struct ExecutablePickerSheet: View {
-  @Bindable var store: ServerStore
+  let store: ServerStore
   let server: ServerInstance
   @Environment(\.dismiss) private var dismiss
 
@@ -1369,46 +1441,15 @@ private struct ExecutablePickerSheet: View {
           }
         }
 
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text("Server launcher")
-              .font(.system(size: 12.5, weight: .semibold))
-              .foregroundStyle(Brand.fg)
-            Spacer()
-            Button("Browse…") { browseExecutable(forDirect: false) }
-              .buttonStyle(.plain)
-              .font(.system(size: 11.5, weight: .semibold))
-              .foregroundStyle(Brand.accent)
-          }
-          Picker("Server launcher", selection: $launcher) {
-            Text("None").tag("")
-            ForEach(allOptions(including: launcher), id: \.self) { rel in
-              Text(rel).tag(rel)
-            }
-          }
-          .labelsHidden()
-          .pickerStyle(.menu)
+        ExecutablePickerField(title: "Server launcher", candidates: candidates, selection: $launcher) {
+          browseExecutable(forDirect: false)
         }
-
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text("Direct game client (optional)")
-              .font(.system(size: 12.5, weight: .semibold))
-              .foregroundStyle(Brand.fg)
-            Spacer()
-            Button("Browse…") { browseExecutable(forDirect: true) }
-              .buttonStyle(.plain)
-              .font(.system(size: 11.5, weight: .semibold))
-              .foregroundStyle(Brand.accent)
-          }
-          Picker("Direct game client", selection: $directClient) {
-            Text("None").tag("")
-            ForEach(allOptions(including: directClient), id: \.self) { rel in
-              Text(rel).tag(rel)
-            }
-          }
-          .labelsHidden()
-          .pickerStyle(.menu)
+        ExecutablePickerField(
+          title: "Direct game client (optional)",
+          candidates: candidates,
+          selection: $directClient
+        ) {
+          browseExecutable(forDirect: true)
         }
 
         if !directClient.isEmpty {
@@ -1452,13 +1493,13 @@ private struct ExecutablePickerSheet: View {
       directClient = server.directClient?.executable ?? ""
       directEnabled = server.directClient?.enabled ?? false
       Task {
-        let scanned = await store.scanServerExecutables(serverId: server.id)
-        candidates = Array(Set(scanned + store.lastCandidates)).sorted()
+        candidates = await store.scanServerExecutables(serverId: server.id).sorted()
         if launcher.isEmpty {
-          let detected = FolderScanner.autoDetect(in: candidates)
-          launcher = detected.launcher ?? (candidates.count == 1 ? candidates[0] : "")
-          if directClient.isEmpty, let dc = detected.directClient {
-            directClient = dc
+          let suggested = FolderScanner.suggestedExecutables(in: candidates)
+          launcher = suggested.launcher
+          if directClient.isEmpty, !suggested.directClient.isEmpty {
+            directClient = suggested.directClient
+            directEnabled = launcher.isEmpty
           }
         }
         scanning = false
@@ -1466,45 +1507,27 @@ private struct ExecutablePickerSheet: View {
     }
   }
 
-  private func allOptions(including current: String) -> [String] {
-    var set = candidates
-    if !current.isEmpty, !set.contains(current) { set.append(current) }
-    return set.sorted()
-  }
-
   private func browseExecutable(forDirect: Bool) {
     let gamePath = server.resolvedGamePath(appSupport: store.status.appSupport)
-    let driveCPath = (store.status.appSupport as NSString)
+    let gameFolder = gamePath.isEmpty ? nil : URL(fileURLWithPath: gamePath)
+    let driveC = URL(fileURLWithPath: store.status.appSupport)
       .appendingPathComponent("servers/\(server.id)/prefix/drive_c")
-    let panel = NSOpenPanel()
-    panel.title = forDirect ? "Choose Direct Game Client (.exe)" : "Choose Server Launcher (.exe)"
-    if !gamePath.isEmpty {
-      panel.directoryURL = URL(fileURLWithPath: gamePath)
-    }
-    panel.allowsMultipleSelection = false
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    if let exe = UTType(filenameExtension: "exe") {
-      panel.allowedContentTypes = [exe]
-    }
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    let full = url.standardizedFileURL.path
-    let stdGame = gamePath.isEmpty ? "" : URL(fileURLWithPath: gamePath).standardizedFileURL.path
-    let stdDriveC = URL(fileURLWithPath: driveCPath).standardizedFileURL.path
+    guard let url = FilePicker.chooseExecutable(
+      title: forDirect ? "Choose Direct Game Client (.exe)" : "Choose Server Launcher (.exe)",
+      in: gameFolder
+    ) else { return }
 
-    let entry: String?
-    if !stdGame.isEmpty && full.hasPrefix(stdGame + "/") {
-      entry = String(full.dropFirst(stdGame.count + 1))
-    } else if full.hasPrefix(stdDriveC + "/") {
-      entry = "C:/" + String(full.dropFirst(stdDriveC.count + 1))
+    let entry: String
+    if let gameFolder, let rel = FolderScanner.relativePath(of: url, in: gameFolder) {
+      entry = rel
+    } else if let rel = FolderScanner.relativePath(of: url, in: driveC) {
+      entry = "C:/" + rel
     } else {
       error = "Choose an executable inside this server's game folder or Wine prefix drive_c."
       return
     }
     error = nil
-    if let entry {
-      if forDirect { directClient = entry } else { launcher = entry }
-    }
+    if forDirect { directClient = entry } else { launcher = entry }
   }
 
   private func save() {
@@ -1517,6 +1540,7 @@ private struct ExecutablePickerSheet: View {
     ) { err in
       if let err {
         error = err
+        store.settingError = nil
       } else {
         dismiss()
       }
@@ -1526,7 +1550,7 @@ private struct ExecutablePickerSheet: View {
 
 // MARK: - Operation log sheet
 
-private struct LogSheet: View {
+struct LogSheet: View {
   let store: ServerStore
   @Environment(\.dismiss) private var dismiss
 

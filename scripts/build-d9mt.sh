@@ -57,10 +57,22 @@ newer_than_min() {  # <version>: true if above MACOS_MIN (trailing ".0"s don't c
   while [[ $m == *.0 ]]; do m="${m%.0}"; done
   [ "$v" != "$m" ] && [ "$(printf '%s\n%s\n' "$v" "$m" | sort -V | tail -1)" = "$v" ]
 }
+check_min() {  # <what> <its deployment targets, one a line>
+  local newest
+  newest="$(printf '%s\n' "$2" | sort -V | tail -1)"
+  [ -n "$newest" ] || { echo "$1: found no deployment target" >&2; exit 1; }
+  if newer_than_min "$newest"; then
+    echo "$1 is built for macOS $newest, newer than $MACOS_MIN" >&2
+    exit 1
+  fi
+}
 
+[ ! -d "$REPO" ] || REPO="$(cd "$REPO" && pwd)"   # git resolves a remote's path from the clone
 [ -d "$V/.git" ] || git clone -q "$REPO" "$V"
+changes="$(git -C "$V" status --porcelain --untracked-files=no)"
+[ -z "$changes" ] || { echo "$V has local changes" >&2; exit 1; }
 if [ "$(git -C "$V" rev-parse HEAD)" != "$COMMIT" ]; then
-  [ -z "$(git -C "$V" status --porcelain --untracked-files=no)" ] || { echo "$V has local changes" >&2; exit 1; }
+  git -C "$V" remote set-url origin "$REPO"
   git -C "$V" fetch -q origin
   git -C "$V" checkout -q --detach "$COMMIT"
 fi
@@ -70,11 +82,8 @@ scripts/fetch-deps.sh
 rm -rf build
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git show -s --format=%ct HEAD)}"
 mkdir -p toolchains && ln -sfn "$D9MT_LLVM" toolchains/llvm-x86_64
-llvm_min="$(otool -l toolchains/llvm-x86_64/lib/libLLVMSupport.a | awk '/minos/ { print $2 }' | sort -V | tail -1)"
-if newer_than_min "$llvm_min"; then
-  echo "LLVM in $D9MT_LLVM is built for macOS $llvm_min, newer than $MACOS_MIN" >&2
-  exit 1
-fi
+llvm_min="$(otool -l toolchains/llvm-x86_64/lib/libLLVMSupport.a | awk '/minos/ { print $2 }')"
+check_min "LLVM in $D9MT_LLVM" "$llvm_min"
 
 echo "[d9mt] bridge"
 SMOKE=0 scripts/build-bridge.sh >build-bridge.log 2>&1 || { tail -20 build-bridge.log; exit 1; }
@@ -84,13 +93,13 @@ echo "[d9mt] driver (x86_64)"
 ARCH=x64 scripts/build-driver.sh >build-driver-x64.log 2>&1 || { tail -20 build-driver-x64.log; exit 1; }
 
 so_min="$(vtool -show-build build/bridge/winemetal.so | awk '/minos/ { print $2 }')"
-newer_than_min "$so_min" && { echo "winemetal.so is built for macOS $so_min, newer than $MACOS_MIN" >&2; exit 1; }
+check_min winemetal.so "$so_min"
 
 # Every embedded metallib for a newer macOS needs a Compat one for MACOS_MIN next to it,
 # or macOS 26 shows a black screen. Verify both builds before modifying prebuilt/d9mt.
 for dll in build/driver/d3d9.dll build/driver-x64/d3d9.dll; do
   newer=0 compat=0
-  for t in $(strings -a "$dll" | sed -n 's/.*air64[_a-z0-9]*-apple-macosx\([0-9.]*\).*/\1/p'); do
+  for t in $(strings -a "$dll" | sed -n 's/.*air64[_a-z0-9]*-apple-macosx\([0-9][0-9.]*\).*/\1/p'); do
     if newer_than_min "$t"; then newer=$((newer + 1)); else compat=$((compat + 1)); fi
   done
   if [ "$compat" -eq 0 ] || [ "$compat" -lt "$newer" ]; then

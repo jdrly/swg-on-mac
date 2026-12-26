@@ -103,42 +103,14 @@ final class LogCollector {
     busy = true
     let script = (Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
       .appendingPathComponent("collect-logs.sh")
-    let environment = ProcessInfo.processInfo.environment
-
-    DispatchQueue.global(qos: .userInitiated).async {
-      let process = Process()
-      process.executableURL = URL(fileURLWithPath: "/bin/bash")
-      process.arguments = [script.path]
-      process.environment = environment
-      process.standardInput = FileHandle.nullDevice
-      let output = Pipe()
-      let errors = Pipe()
-      process.standardOutput = output
-      process.standardError = errors
-
-      var zip: String?
-      var problem: String?
-      do {
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = errors.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let path = String(decoding: data, as: UTF8.self)
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-          .components(separatedBy: "\n")
-          .last ?? ""
-        if process.terminationStatus == 0, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-          zip = path
-        } else {
-          problem = String(decoding: errorData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-      } catch {
-        problem = error.localizedDescription
-      }
-
-      DispatchQueue.main.async { [zip, problem] in
-        MainActor.assumeIsolated { self.finished(zip: zip, problem: problem) }
-      }
+    Task {
+      let result = await ScriptOutput.run(script)
+      let path = result.output
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .components(separatedBy: "\n")
+        .last ?? ""
+      let saved = result.status == 0 && FileManager.default.fileExists(atPath: path)
+      finished(zip: saved ? path : nil, problem: result.failure("Log collection failed."))
     }
   }
 
@@ -156,7 +128,7 @@ final class LogCollector {
     } else {
       alert.alertStyle = .warning
       alert.messageText = "Could not collect logs"
-      alert.informativeText = "\(problem?.isEmpty == false ? problem! : "Log collection failed.")\n\n"
+      alert.informativeText = "\(problem ?? "Log collection failed.")\n\n"
         + "Logs are stored in ~/Library/Logs/SWG on Mac."
       alert.addButton(withTitle: "Close")
     }
@@ -285,7 +257,6 @@ enum SelfTest {
     version=0.1.0
     channel=release
     macos_version=26.4
-    arch=arm64
     rosetta=yes
     mullion_supported=yes
     engine_id=cx-26.3.0-8-x86_64
@@ -294,7 +265,7 @@ enum SelfTest {
     engine_ready=no
     """
     let parsed = SystemStatus.parse(statusSample)
-    guard parsed.appleSilicon, parsed.rosettaInstalled, parsed.mullionSupported,
+    guard parsed.rosettaInstalled, parsed.mullionSupported,
           parsed.shortEngineTitle == "CrossOver 26.3"
     else {
       fputs("self-test failed: SystemStatus.parse mismatch\n", stderr)
@@ -311,8 +282,40 @@ enum SelfTest {
       return 1
     }
 
+    guard folderScansWork(decoded) else {
+      fputs("self-test failed: folder scans of a symlinked folder or a Finder-visited drive_c\n", stderr)
+      return 1
+    }
+
+    guard ReleaseNotes.plainText(html: "<h2>New</h2>\n<ul><li>A &amp; B</li><li>&#8220;C&#8221;</li></ul>")
+      == "New\n• A & B\n• “C”"
+    else {
+      fputs("self-test failed: HTML release notes\n", stderr)
+      return 1
+    }
+
     print("self-test ok (channel=\(Updates.isDevBuild ? "dev" : "release"))")
     return 0
+  }
+
+  private static func folderScansWork(_ server: ServerInstance) -> Bool {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("swg-self-test-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: root) }
+    let game = root.appendingPathComponent("game")
+    let link = root.appendingPathComponent("link")
+    let driveC = root.appendingPathComponent("servers/\(server.id)/prefix/drive_c")
+    do {
+      try fm.createDirectory(at: game.appendingPathComponent("bin"), withIntermediateDirectories: true)
+      try fm.createDirectory(at: driveC.appendingPathComponent("Games"), withIntermediateDirectories: true)
+      try Data().write(to: game.appendingPathComponent("bin/SwgClient_r.exe"))
+      try Data().write(to: driveC.appendingPathComponent(".DS_Store"))
+      try fm.createSymbolicLink(at: link, withDestinationURL: game)
+    } catch {
+      return false
+    }
+    return FolderScanner.scanExecutables(in: link) == ["bin/SwgClient_r.exe"]
+      && FolderScanner.inspectDriveC(server: server, appSupport: root.path) == ["C:/Games"]
   }
 }
 
@@ -339,8 +342,13 @@ struct SWGonMacApp: App {
           store.updates = updates
           if !updates.available {
             updates.isBusy = { [store] in store.isBusy }
-            updates.sheetOpen = { [store] in store.sheetOpen }
-            updates.closeSheets = { [store] in store.closeSheets += 1 }
+            updates.sheetOpen = { [store] in
+              store.sheetOpen || store.pendingExecutableSelectionServerId != nil
+            }
+            updates.closeSheets = { [store] in
+              store.pendingExecutableSelectionServerId = nil
+              store.closeSheets += 1
+            }
             store.onIdle = { [updates] in updates.operationIdle() }
             updates.start()
           }
@@ -348,7 +356,7 @@ struct SWGonMacApp: App {
           NSApp.activate()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-          if !store.isBusy { store.refresh() }
+          if !store.isBusy && !store.savingSetting { store.refresh() }
         }
     }
     .windowStyle(.hiddenTitleBar)
