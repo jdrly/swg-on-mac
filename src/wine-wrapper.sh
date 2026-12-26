@@ -68,7 +68,9 @@ set -a
 set +a
 
 # Only the game gets these, from export_app_identity
-unset SWG_APP_ICON SWG_APP_NAME SWG_APP_BUNDLE SWG_APP_BUNDLE_ID
+unset SWG_APP_ICON SWG_APP_NAME SWG_APP_BUNDLE SWG_APP_BUNDLE_ID \
+  WINE_MAC_APP_ICON WINE_MAC_APP_NAME WINE_MAC_APP_BUNDLE WINE_MAC_APP_BUNDLE_ID \
+  WINE_MACDRV_MOUSE_SCALE WINE_MAC_STEAM_OVERLAY
 
 [ -z "$ORIG_MSYNC" ] || export WINEMSYNC="$ORIG_MSYNC"
 if [ -n "$ORIG_ROOT" ]; then
@@ -136,7 +138,8 @@ export WINEPREFIX="$SWG_PREFIX"
 export WINEMSYNC="${WINEMSYNC:-1}"
 export WINEDEBUG="${WINEDEBUG:--all}"
 
-# Ensure per-server shader cache directories exist
+# Ensure per-server FEX and shader cache directories exist
+[ -z "${FEX_APP_DATA_LOCATION:-}" ] || mkdir -p "$FEX_APP_DATA_LOCATION"
 case "${SWG_DRIVER:-d9mt}" in
   d9mt)
     [ -z "${D9MT_AIR_CACHE:-}" ] || mkdir -p "${D9MT_AIR_CACHE%/*}"
@@ -247,6 +250,17 @@ gamemode_log() {
 
 setup_gamemode() {
   game_mode_on || return 0
+  # The arm64 engine's Mac driver only needs the bundle, export_app_identity names it
+  if [ "${SWG_ENGINE_ARCH:-x86_64}" = "aarch64" ]; then
+    if [ -z "${SWG_GAMEMODE_ID:-}" ]; then
+      gamemode_log "game mode skipped: SWG_GAMEMODE_ID is not set"
+    elif [ -f "$SWG_GAMEMODE_APP/Contents/Info.plist" ]; then
+      gamemode_log "game mode: bundle=$SWG_GAMEMODE_APP (WINE_MAC_APP_BUNDLE)"
+    else
+      gamemode_log "game mode skipped: $SWG_GAMEMODE_APP/Contents/Info.plist is missing"
+    fi
+    return 0
+  fi
   [ "$(uname -s)" = "Darwin" ] || return 0
 
   local gm_exe_name="${SWG_GAMEMODE_EXE:-SWGGame}"
@@ -285,24 +299,44 @@ setup_gamemode() {
   gamemode_log "game mode: $gm_dir/wine -> $gm_exe (target: $prog_base)"
 }
 
+# The first readable icon: the Game Mode bundle's, else the app's
+app_icon() {
+  local bundle="${SWG_GAMEMODE_APP:-}" icon
+  for icon in ${bundle:+"$bundle/Contents/Resources/app.icns"} "$RES/AppIcon.icns"; do
+    if [ -s "$icon" ] && [ -r "$icon" ]; then
+      printf '%s\n' "$icon"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # The icon and name in the Dock, Cmd+Tab and the menu bar, for the app's Mac driver
 # (patches/winemac-app-icon.patch), for either driver. A server launcher gets them too: the game
 # client it starts inherits its environment. The Dock takes the name from the file name of the bundle
 # the process says it belongs to: the Game Mode bundle, also with Game Mode off (macOS decides that by
 # the program's own path, which this doesn't change). Without an icon Wine makes one from the exe's.
+# The arm64 engine's Mac driver has its own names for these. There the bundle does turn Game Mode on, so
+# it is left out with Game Mode off.
 export_app_identity() {
   local bundle="${SWG_GAMEMODE_APP:-}" icon
   [ "$MODE" != "installer" ] || return 0
+  if [ "${SWG_ENGINE_ARCH:-x86_64}" = "aarch64" ]; then
+    export WINE_MAC_APP_NAME="Star Wars Galaxies"
+    if game_mode_on && [ -f "$bundle/Contents/Info.plist" ] && [ -n "${SWG_GAMEMODE_ID:-}" ]; then
+      export WINE_MAC_APP_BUNDLE="$bundle" WINE_MAC_APP_BUNDLE_ID="$SWG_GAMEMODE_ID"
+    fi
+    if icon="$(app_icon)"; then export WINE_MAC_APP_ICON="$icon"; fi
+    if [ "${SWG_RAW_MOUSE:-1}" = "1" ] && [ -n "${SWG_MOUSE_SPEED:-}" ]; then
+      export WINE_MACDRV_MOUSE_SCALE="$SWG_MOUSE_SPEED"
+    fi
+    return 0
+  fi
   export SWG_APP_NAME="Star Wars Galaxies"
   if [ -n "$bundle" ] && [ -d "$bundle" ] && [ -n "${SWG_GAMEMODE_ID:-}" ]; then
     export SWG_APP_BUNDLE="$bundle" SWG_APP_BUNDLE_ID="$SWG_GAMEMODE_ID"
   fi
-  for icon in ${bundle:+"$bundle/Contents/Resources/app.icns"} "$RES/AppIcon.icns"; do
-    if [ -s "$icon" ] && [ -r "$icon" ]; then
-      export SWG_APP_ICON="$icon"
-      return 0
-    fi
-  done
+  if icon="$(app_icon)"; then export SWG_APP_ICON="$icon"; fi
 }
 
 start_wine_session
@@ -312,7 +346,7 @@ export_app_identity
 # One NAME=value line per variable, a line break in a value (WINE_COMPATDB has one) as \n
 effective_env() {
   local n v nl=$'\n'
-  for n in $(compgen -e | LC_ALL=C grep -E '^(WINE|DYLD_|SWG_|DXVK_|MTL_|D9MT_|MULLION_|ROSETTA_|LANG$|LC_)' | LC_ALL=C sort); do
+  for n in $(compgen -e | LC_ALL=C grep -E '^(WINE|DYLD_|SWG_|DXVK_|MTL_|D9MT_|MULLION_|FEX_|ROSETTA_|LANG$|LC_)' | LC_ALL=C sort); do
     v="${!n}"
     printf '%s=%s\n' "$n" "${v//$nl/\\n}"
   done
