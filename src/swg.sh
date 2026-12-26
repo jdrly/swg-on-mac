@@ -717,10 +717,12 @@ engine_pe64_libdir() {
   echo "lib/wine/${arch}-windows"
 }
 
-# The folder with bin/ and lib/wine/ of engine [dir]: Mach9 has it inside its wine.app
+# The folder with bin/ and lib/wine/ of engine [dir]: Mach9 has it inside its wine.app, also before it
+# is unpacked, so status and a new server's runtime/env name the path it will have
 engine_runtime_dir() {
   local ed="${1:-$ENGINE_DIR}"
-  if [ -d "$ed/wine.app/Contents/SharedSupport/wine" ]; then
+  if [ -d "$ed/wine.app/Contents/SharedSupport/wine" ] ||
+    { [ "$ENGINE_ARCH" = "aarch64" ] && [ ! -e "$ed/bin/wine" ]; }; then
     echo "$ed/wine.app/Contents/SharedSupport/wine"
   else
     echo "$ed"
@@ -734,6 +736,8 @@ engine_loader() {
     echo "$ed/bin/wine-preloader"
   elif [ -f "$ed/$(engine_unix_libdir "$arch")/wine" ]; then
     echo "$ed/$(engine_unix_libdir "$arch")/wine"
+  elif [ "$arch" = "aarch64" ] && [ -f "$ed/bin/wine" ]; then
+    echo "$ed/bin/wine"
   else
     echo ""
   fi
@@ -1282,7 +1286,7 @@ apply_prefix_registry() {
 }
 
 wine_in_prefix() {
-  local prefix=$1 rt engine_env
+  local prefix=$1 rt engine_env fex_dir
   shift
   if [ -n "$DRY" ]; then
     echo "[dry-run] wine (prefix=$prefix) $*"
@@ -1291,7 +1295,11 @@ wine_in_prefix() {
   rt="$(engine_runtime_dir "$ENGINE_DIR")"
   [ -x "$rt/bin/wine" ] || die "Wine engine is not installed at $ENGINE_DIR. Run setup-engine first."
   if [ "$ENGINE_ARCH" = "aarch64" ]; then
-    engine_env=(FEX_HARDWARE_TSO=1 WINE_COMPATDB='exe=*;dxgi=wined3d')
+    # The server's own cache, as in its runtime/env
+    fex_dir="$SWG_CACHES/fex"
+    [ -z "$INST_ID" ] || fex_dir="$(server_shaders "$INST_ID")/fex"
+    mkdir -p "$fex_dir"
+    engine_env=(FEX_HARDWARE_TSO=1 FEX_APP_DATA_LOCATION="$fex_dir" WINE_COMPATDB='exe=*;dxgi=wined3d')
   else
     engine_env=(WINE_COMPATDB=$'v=5\nname=swg-on-mac;exe=*;dxgi=wined3d')
   fi
@@ -1299,7 +1307,7 @@ wine_in_prefix() {
   env -u WINELOADER -u WINESERVER -u WINEDLLOVERRIDES -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH \
     -u SWG_APP_ICON -u SWG_APP_NAME -u SWG_APP_BUNDLE -u SWG_APP_BUNDLE_ID \
     -u WINE_MAC_APP_ICON -u WINE_MAC_APP_NAME -u WINE_MAC_APP_BUNDLE -u WINE_MAC_APP_BUNDLE_ID \
-    -u WINE_MACDRV_MOUSE_SCALE -u WINE_MAC_STEAM_OVERLAY \
+    -u WINE_MACDRV_MOUSE_SCALE -u WINE_MAC_STEAM_OVERLAY -u FEX_APP_DATA_LOCATION \
     HOME="$H" \
     WINEPREFIX="$prefix" \
     WINEDEBUG=-all \
@@ -1603,7 +1611,7 @@ unpack_arm64_engine() {
   local tmp_eng=$1 rt="$1/wine.app/Contents/SharedSupport/wine"
   tar -xJf "$FETCHED" -C "$tmp_eng" --strip-components 1 wine/wine.app || { rm -rf "$tmp_eng"; die "Could not unpack Wine engine archive."; }
   if [ ! -x "$rt/bin/wine" ] || [ ! -x "$rt/bin/wineserver" ] || [ ! -x "$tmp_eng/wine.app/Contents/MacOS/wine" ] ||
-    [ ! -r "$rt/lib/wine/aarch64-unix/ntdll.so" ]; then
+    [ -z "$(engine_loader "$tmp_eng" "$ENGINE_ARCH")" ] || [ ! -r "$rt/lib/wine/aarch64-unix/ntdll.so" ]; then
     rm -rf "$tmp_eng"
     die "Unpacked Wine engine is incomplete."
   fi

@@ -252,7 +252,9 @@ setup_gamemode() {
   game_mode_on || return 0
   # The arm64 engine's Mac driver only needs the bundle, export_app_identity names it
   if [ "${SWG_ENGINE_ARCH:-x86_64}" = "aarch64" ]; then
-    if [ -f "$SWG_GAMEMODE_APP/Contents/Info.plist" ]; then
+    if [ -z "${SWG_GAMEMODE_ID:-}" ]; then
+      gamemode_log "game mode skipped: SWG_GAMEMODE_ID is not set"
+    elif [ -f "$SWG_GAMEMODE_APP/Contents/Info.plist" ]; then
       gamemode_log "game mode: bundle=$SWG_GAMEMODE_APP (WINE_MAC_APP_BUNDLE)"
     else
       gamemode_log "game mode skipped: $SWG_GAMEMODE_APP/Contents/Info.plist is missing"
