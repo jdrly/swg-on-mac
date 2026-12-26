@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# Shared by build.sh, the scripts/build-*.sh builds and the scripts/check-*-pin.sh checks. Source it
-# with ROOT set to the tree to work in. Runs under macOS's /bin/bash 3.2, where $(...) doesn't
-# inherit set -e, so functions made to be called that way return their failures themselves.
+# Shared by build.sh, scripts/stage-components.sh, the scripts/build-*.sh builds and the
+# scripts/check-*-pin.sh checks. Source it with ROOT set to the tree to work in. Runs under macOS's
+# /bin/bash 3.2, where $(...) doesn't inherit set -e, so functions made to be called that way return
+# their failures themselves.
 
 # --- Pins, checksums and downloads
 
@@ -9,15 +10,24 @@ pin_val() { # <file> <name>: the value of the file's first NAME=value line, with
   sed -n "/^$2=/{s/^$2=//;s/\"//g;p;q;}" "$1"
 }
 
+file_sha256() { # <file>: a failing shasum gives nothing; only a missing one falls back to Linux's
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    sha256sum "$1" | cut -d' ' -f1
+  fi
+}
+
 check_sha256() { # <file> <sha256>
   local got
-  got="$(shasum -a 256 "$1" | cut -d' ' -f1)" || got=""
+  got="$(file_sha256 "$1")" || got=""
   [ -n "$got" ] && [ "$got" = "$2" ] ||
     { echo "SHA-256 mismatch for $1 (expected $2, got ${got:-none})" >&2; return 1; }
 }
 
-fetch() { # <url> <sha256> [local copy]: prints the path of the verified download in .cache/
-  local url=$1 sha=$2 dir="$ROOT/.cache/$2" file
+fetch() { # <url> <sha256> [local copy]: prints the path of the verified download in the
+  # cache, SWG_ON_MAC_CACHE_DIR or .cache/
+  local url=$1 sha=$2 dir="${SWG_ON_MAC_CACHE_DIR:-$ROOT/.cache}/$2" file
   file="$dir/$(basename "$url")"
   if [ -f "$file" ]; then
     check_sha256 "$file" "$sha" || return 1

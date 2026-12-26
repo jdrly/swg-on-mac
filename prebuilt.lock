@@ -1,0 +1,15 @@
+mach9_version=v0.8.1
+mach9_url=https://github.com/athei/mach9/releases/download/v0.8.1/wine-v0.8.1-macos-arm64.tar.xz
+mach9_api_url=https://api.github.com/repos/athei/mach9/releases/assets/892388587
+mach9_size=114815804
+mach9_sha256=8919bf14223fe977c82be975122d651f3c5d4e9508d28d2f9ad1a7598b933a25
+ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-973ac7160542973b8cdda951fbc2bb6fa4fd892b.tar.xz
+ntdll_sha256=68da70e10bed33a5b93815d1e8067d0eb12ab16073a9797132b8718d2a6d2ab2
+macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-973ac7160542973b8cdda951fbc2bb6fa4fd892b.tar.xz
+macdrv_sha256=4c39a3fc972affa5216fdc375ccb38f258d59292924f3b88821669499180eef4
+fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-361851d84d3dbb2c2cd31388f220672332353168.tar.xz
+fex_sha256=c1516233b492dc67f4ab9610bc65e585a9787b5e11d1fb479b588c2800c86206
+d9mt_url=https://github.com/jdrly/d9mt/releases/download/arm64-builds/d9mt-arm64-d032085b5eeb1c9f60eff4b6b86c2c1b891629f5.tar.xz
+d9mt_sha256=cef343f612b325637de4555f88e4df89c8c530ba044d621583b9cf37c8cf6d2a
+mullion_url=https://github.com/jdrly/mullion/releases/download/swtor-arm64-builds/mullion-swtor-arm64-21cb435eb398e516c493df9f74bbef663b85dac7.tar.xz
+mullion_sha256=71f09af979df61c4d87ef7abfbee6c9db81fa32fd606021e50721046a8b8e6d4

@@ -13,6 +13,8 @@
 #   Contents/Resources/d9mt/                prebuilt d9mt (bundled when prebuilt/d9mt exists)
 #   Contents/Resources/mullion/             pinned Mullion (MULLION_* in src/swg.sh)
 #   Contents/Resources/wine/                patched winemac/ntdll (bundled when prebuilt/ exists)
+#   Contents/Resources/prebuilt.lock        pins of Mach9 and its ARM64 libraries (ADR 0005)
+#   Contents/Resources/components-arm64/    ARM64 Wine, FEX, d9mt and Mullion for macOS 27+
 #   Contents/Resources/Licenses/            app, font, Sparkle, and bundled component licenses
 #
 # Usage:
@@ -24,6 +26,9 @@
 #   SWG_ON_MAC_COMPILE_ONLY=1         compile src/native/*.swift into .cache/compile-check and exit
 #   SWG_ON_MAC_MULLION_DIR=/path      use a local Mullion tree for development builds only
 #   SWG_ON_MAC_REQUIRE_DRIVERS=1      fail if prebuilt d9mt/winemac/ntdll artifacts are absent
+#   SWG_ON_MAC_COMPONENTS_DIR=/path   use local ARM64 components for development builds only
+#   SWG_ON_MAC_ARM64_STANDIN=1        offline text stand-ins for the ARM64 components, for fixtures
+#   SWG_ON_MAC_CACHE_DIR=/path        cache of pinned downloads (default .cache/)
 #
 # Runs under macOS's /bin/bash 3.2.
 set -euo pipefail
@@ -74,6 +79,18 @@ REQUIRE_DRIVERS="${SWG_ON_MAC_REQUIRE_DRIVERS:-}"
 if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
+
+# ARM64 components for macOS 27+ (ADR 0005). Only builds that stay on a development Mac may
+# replace the pinned ones, and the app always gets the repository's own lock.
+ARM64_MODE=--bundle
+[ "${SWG_ON_MAC_ARM64_STANDIN:-}" != 1 ] || ARM64_MODE=--standin
+if [ "$ARM64_MODE" = --standin ] || [ -n "${SWG_ON_MAC_COMPONENTS_DIR:-}" ]; then
+  if [ "$CHANNEL" = release ] || [ -n "$REQUIRE_DRIVERS" ] || [ "${1:-}" = "--install" ]; then
+    echo "SWG_ON_MAC_ARM64_STANDIN and SWG_ON_MAC_COMPONENTS_DIR are for development builds only" >&2
+    exit 1
+  fi
+fi
+unset SWG_ON_MAC_PREBUILT_LOCK
 
 # Pinned Sparkle 2 release (bump version and SHA-256 together).
 SPARKLE_VERSION="2.10.0"
@@ -270,6 +287,12 @@ for f in $MULLION_FILES VERSION; do
   install -m "$mode" "$MULLION/$f" "$R/mullion/$f"
 done
 
+# Bundle the ARM64 components and their pins
+install -m 644 prebuilt.lock "$R/prebuilt.lock"
+A="$R/components-arm64"
+scripts/stage-components.sh "$ARM64_MODE" "$A"
+[ "$CHANNEL" != release ] || scripts/stage-components.sh --verify-release "$A"
+
 # Bundle patched winemac / ntdll when present
 if [ "$HAS_WM" -eq 1 ] || [ "$HAS_NT" -eq 1 ]; then
   mkdir -p "$R/wine/x86_64-windows" "$R/wine/i386-windows"
@@ -285,6 +308,7 @@ if [ "$HAS_NT" -eq 1 ]; then
 fi
 
 # Licenses
+mach9_ver="$(pin_val prebuilt.lock mach9_version)"
 L="$R/Licenses"
 mkdir -p "$L/sparkle" "$L/fonts"
 cp LICENSE "$L/SWG-on-Mac-LICENSE.txt"
@@ -314,6 +338,13 @@ wine_licenses() { # <winemac|ntdll>: Wine's licenses and the patches
 if [ "$HAS_WM" -eq 1 ]; then wine_licenses winemac; fi
 if [ "$HAS_NT" -eq 1 ]; then wine_licenses ntdll; fi
 
+for c in wine/ntdll wine/macdrv fex d9mt mullion; do
+  mkdir -p "$L/arm64/${c##*/}"
+  for f in VERSION LICENSE COPYING.LIB NOTICES THIRD_PARTY_NOTICES.md LICENSES bridge; do
+    [ ! -e "$A/$c/$f" ] || cp -R "$A/$c/$f" "$L/arm64/${c##*/}/"
+  done
+done
+
 cat >"$L/README.txt" <<EOF
 SWG on Mac $APP_VERSION - licenses
 
@@ -330,9 +361,13 @@ fonts/Unbounded-OFL.txt and fonts/JetBrainsMono-OFL.txt.
 Bundled graphics drivers (Mullion and, when included in this bundle, d9mt) and Wine driver patches
 (winemac, ntdll) carry their respective licenses in subdirectories here and in THIRD_PARTY_NOTICES.md.
 
-Not included in this app: the Wine engine (downloaded on demand from jdrly/wine-engine), Microsoft
-d3dx9_31.dll (downloaded on demand for DirectX 9 servers), and any SWG server's launcher, game
-client, or game assets.
+components-arm64/ (used on macOS 27 and later): ARM64 builds of Wine's ntdll and Mac driver, FEX,
+d9mt and Mullion. Their licenses are in arm64/ and in THIRD_PARTY_NOTICES.md.
+
+Not included in this app: the Wine engines (downloaded on demand: CrossOver from jdrly/wine-engine
+on macOS 26, Mach9 $mach9_ver from athei/mach9 on macOS 27 and later), Microsoft d3dx9_31.dll
+(downloaded on demand for DirectX 9 servers), and any SWG server's launcher, game client, or game
+assets.
 EOF
 
 # Write app.properties and VERSIONS
@@ -355,9 +390,24 @@ fi
 engine_id="$(sed -n 's/^ENGINE_ID="\([^"]*\)"$/\1/p' src/swg.sh | head -n 1 || true)"
 engine_id="${engine_id:-unknown}"
 
+arm64_ver() { # <component>: its short commit, or what replaces the pinned build
+  local commit
+  if [ -e "$A/STANDIN" ]; then echo standin; return 0; fi
+  if [ -e "$A/LOCAL" ]; then echo local; return 0; fi
+  commit="$(sed -n 's/^commit: //p' "$A/$1/VERSION" | head -n 1)"
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "components-arm64/$1/VERSION names no commit" >&2; return 1; }
+  echo "${commit:0:7}"
+}
+d9_arm64_ver="$(arm64_ver d9mt)"
+mullion_arm64_ver="$(arm64_ver mullion)"
+fex_ver="$(arm64_ver fex)"
+wine_arm64_ver="$(arm64_ver wine/ntdll)"
+
 printf 'app %s\nd9mt %s\nmullion %s\nengine %s\nsparkle %s\nsdk %s\nsource %s\n' \
   "$APP_VERSION" "$d9_ver" "$mullion_ver" "$engine_id" "$SPARKLE_VERSION" "$sdk" "$SOURCE" \
   >"$R/VERSIONS"
+printf 'mach9 %s\nd9mt-arm64 %s\nmullion-arm64 %s\nfex %s\nwine-arm64 %s\n' \
+  "$mach9_ver" "$d9_arm64_ver" "$mullion_arm64_ver" "$fex_ver" "$wine_arm64_ver" >>"$R/VERSIONS"
 
 # Compile Liquid Glass icon (Assets.car + AppIcon.icns) from src/AppIcon.icon
 icon="$CACHE/AppIcon"
@@ -378,6 +428,11 @@ done
 for so in "$R/d9mt/winemetal.so" "$R/mullion/x86_64-unix/winemetal.so" "$R/wine/winemac.so" "$R/wine/ntdll.so"; do
   [ ! -f "$so" ] || codesign --force --sign - "$so"
 done
+if [ ! -e "$A/STANDIN" ]; then
+  while IFS= read -r -d '' so; do
+    codesign --force --sign - "$so"
+  done < <(find "$A" -name '*.so' -type f -print0)
+fi
 fw="$APP/Contents/Frameworks/Sparkle.framework"
 for f in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do
   codesign --force --sign - "$f"

@@ -68,10 +68,26 @@ window, server management, Settings, Collect Logs and Sparkle updates
 
 **Engine**
 The Wine runtime that runs Windows server launchers and game clients, plus SWG on Mac's patched
-Wine Mac driver (`winemac.so`, `winemac.drv`) and `ntdll` fixes where needed. Launches on the
-CrossOver 26.3 x86_64 WoW64 engine (`cx-26.3.0-8`, with `x87sidecar`) under Rosetta to support
-macOS 26+, with native arm64 Wine + FEX planned for macOS 27+ once upstream arm64 Wine patches
-land ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)).
+Wine Mac driver (`winemac.so`, `winemac.drv`) and `ntdll` fixes where needed. On macOS 26 it is the
+CrossOver 26.3 x86_64 WoW64 engine (`cx-26.3.0-8`, with `x87sidecar`) under Rosetta; on macOS 27+ it
+is Mach9 ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md),
+[ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).
+
+**Mach9**
+athei's native arm64 Wine for macOS 27+, [`athei/mach9`](https://github.com/athei/mach9), downloaded
+on demand and overlaid with the ARM64 components
+([ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).
+
+**FEX**
+The translator that runs x86_64 (`libarm64ecfex`, Wine's `xtajit64.dll`) and 32-bit x86
+(`libwow64fex`, `xtajit.dll`) Windows code inside Mach9, from my fork
+[`jdrly/FEX`](https://github.com/jdrly/FEX)
+([ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).
+
+**ARM64 components**
+The arm64 builds of Wine's `ntdll` and Mac driver, FEX, d9mt and Mullion that replace Mach9's own.
+`prebuilt.lock` pins them, `scripts/stage-components.sh` stages them, and the app ships them signed
+in `components-arm64/` ([ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).
 
 **Prefix**
 An isolated per-server-instance Wine prefix (`WINEPREFIX`) hosting one SWG server's Windows
@@ -101,7 +117,9 @@ winetricks mirror at runtime rather than redistributed in the app, as in SWGL on
 `Star Wars Galaxies.app`, a minimal bundle with `LSSupportsGameMode` assembled at run time around the
 engine loader so macOS activates Game Mode for the game client (inherited from SWGL on Mac and SWTOR
 on Mac). It carries SWG on Mac's icon for the Game Mode banner, and the patched Wine Mac driver shows
-the game under its name and icon in the Dock and Cmd+Tab, with Game Mode off too.
+the game under its name and icon in the Dock and Cmd+Tab, with Game Mode off too. On Mach9 it holds
+only the game's identity, without a copy of the loader
+([ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).
 
 **Raw mouse-look**
 While the game hides the pointer to turn the camera, the patched Wine Mac driver delivers mouse
@@ -140,6 +158,6 @@ _Avoid_: "update server".
 - Server launcher runtime requirements (for example WebView2 for Tauri launchers like Infinity
   Launcher, or JavaFX for SWG Legends) and anti-cheat compatibility (for example Infinity's
   `sentinel-injector.exe` / `sentinel_anticheat.dll`).
-- Performance and compatibility of 32-bit SWG clients on FEX WoW64 (`xtajit.dll`) when the
-  macOS 27+ arm64 Wine + FEX transition begins
-  ([ADR 0003](docs/adr/0003-x86-rosetta-for-macos-26-and-arm64-fex-from-macos-27.md)).
+- Performance and compatibility of 32-bit SWG clients on FEX WoW64 (`xtajit.dll`), compared to
+  Rosetta with `x87sidecar`
+  ([ADR 0005](docs/adr/0005-macos-27-arm64-mach9-fex-and-prebuilt-lock.md)).

@@ -141,9 +141,27 @@ jobs:
             Contents/Resources/mullion/VERSION \
             Contents/Resources/mullion/x86_64-windows/{d3d10core,d3d11,d3d12,d3d12core,dxgi,winemetal}.dll \
             Contents/Resources/mullion/x86_64-unix/winemetal.so \
-            Contents/Resources/Licenses/mullion/{LICENSE,LICENSE-LLVM.txt,SOURCE,VERSION,licenses}; do
+            Contents/Resources/Licenses/mullion/{LICENSE,LICENSE-LLVM.txt,SOURCE,VERSION,licenses} \
+            Contents/Resources/prebuilt.lock \
+            Contents/Resources/components-arm64/VERSION \
+            Contents/Resources/components-arm64/wine/ntdll/ntdll.so \
+            Contents/Resources/components-arm64/wine/macdrv/winemac.so \
+            Contents/Resources/components-arm64/fex/aarch64-unix/{libarm64ecfex,libwow64fex}.so \
+            Contents/Resources/components-arm64/fex/aarch64-windows/{libarm64ecfex,libwow64fex}.dll \
+            Contents/Resources/components-arm64/d9mt/aarch64-unix/d9mtmetal.so \
+            Contents/Resources/components-arm64/d9mt/aarch64-windows/{d3d9,d9mtmetal}.dll \
+            Contents/Resources/components-arm64/mullion/aarch64-unix/winemetal.so \
+            Contents/Resources/components-arm64/mullion/aarch64-windows/{d3d10core,d3d11,d3d12,d3d12core,dxgi,winemetal}.dll \
+            Contents/Resources/components-arm64/mullion/i386-windows/{d3d10core,d3d11,dxgi,winemetal}.dll \
+            Contents/Resources/Licenses/arm64/{ntdll,macdrv}/{LICENSE,COPYING.LIB,VERSION} \
+            Contents/Resources/Licenses/arm64/{fex,mullion}/{LICENSE,NOTICES,VERSION} \
+            Contents/Resources/Licenses/arm64/d9mt/{LICENSE,LICENSES,THIRD_PARTY_NOTICES.md,VERSION} \
+            Contents/Resources/Licenses/arm64/d9mt/bridge/{LICENSE,COPYING.LIB}; do
             [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
           done
+
+          cmp prebuilt.lock "$app/Contents/Resources/prebuilt.lock"
+          scripts/stage-components.sh --verify-release "$app/Contents/Resources/components-arm64"
 
           # Verify optional driver / winemac / ntdll artifacts whenever present in repo
           if [ -d prebuilt/d9mt ]; then
@@ -167,14 +185,22 @@ jobs:
             [ "$(lipo -archs "$h")" = "x86_64 arm64" ] || { echo "not universal: $h"; exit 1; }
           done
 
-          # Every slice of every Mach-O in the bundle must allow macOS 26.0
+          # Every slice of every Mach-O in the bundle must allow macOS 26.0, except in
+          # components-arm64: those are arm64 only and never loaded before macOS 27 (ADR 0005)
           bad=0
           while IFS= read -r -d '' f; do
             file -b "$f" | grep -q '^Mach-O' || continue
+            limit=26.0
+            case "$f" in
+              "$app/Contents/Resources/components-arm64/"*)
+                limit=27.0
+                [ "$(lipo -archs "$f")" = arm64 ] || { echo "not arm64 only: ${f#"$app"/}"; bad=1; }
+                ;;
+            esac
             mins="$(vtool -show-build "$f" | awk '$1 == "minos" { print $2 }')"
             if [ "$(wc -w <<<"$mins")" -ne "$(lipo -archs "$f" | wc -w)" ] ||
-              [ "$(printf '%s\n26.0\n' "$mins" | sort -V | tail -n 1)" != 26.0 ]; then
-              echo "a slice needs a newer macOS than 26.0 or names none (minos ${mins:-none}): ${f#"$app"/}"
+              [ "$(printf '%s\n%s\n' "$mins" "$limit" | sort -V | tail -n 1)" != "$limit" ]; then
+              echo "a slice needs a newer macOS than $limit or names none (minos ${mins:-none}): ${f#"$app"/}"
               bad=1
             fi
           done < <(find "$app" -type f -print0)
