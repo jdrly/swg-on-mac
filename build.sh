@@ -11,7 +11,7 @@
 #   Contents/Resources/Assets.car           Liquid Glass icon compiled from src/AppIcon.icon
 #   Contents/Resources/AppIcon.icns         fallback icon compiled by actool
 #   Contents/Resources/d9mt/                prebuilt d9mt (bundled when prebuilt/d9mt exists)
-#   Contents/Resources/mullion/             pinned Mullion (bundled when MULLION_* pins exist)
+#   Contents/Resources/mullion/             pinned Mullion (MULLION_* in src/swg.sh)
 #   Contents/Resources/wine/                patched winemac/ntdll (bundled when prebuilt/ exists)
 #   Contents/Resources/Licenses/            app, font, Sparkle, and bundled component licenses
 #
@@ -23,12 +23,13 @@
 #   SWG_ON_MAC_VERSION=X.Y.Z[-dev.N]  override app version (default 0.1.0)
 #   SWG_ON_MAC_COMPILE_ONLY=1         compile src/native/*.swift into .cache/compile-check and exit
 #   SWG_ON_MAC_MULLION_DIR=/path      use a local Mullion tree for development builds only
-#   SWG_ON_MAC_REQUIRE_DRIVERS=1      fail if prebuilt d9mt/winemac/ntdll/Mullion artifacts are absent
+#   SWG_ON_MAC_REQUIRE_DRIVERS=1      fail if prebuilt d9mt/winemac/ntdll artifacts are absent
 #
 # Runs under macOS's /bin/bash 3.2.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
+. scripts/lib/common.sh
 
 APP_VERSION="${SWG_ON_MAC_VERSION:-0.1.0}"
 
@@ -52,8 +53,11 @@ EOF
     echo "$x.$y.$((z - 1)).$((1000 + n))"
   elif [ "$y" -gt 0 ]; then
     echo "$x.$((y - 1)).9999.$((1000 + n))"
-  else
+  elif [ "$x" -gt 0 ]; then
     echo "$((x - 1)).9999.9999.$((1000 + n))"
+  else
+    echo "Unsupported version $v (nothing sorts below 0.0.0)" >&2
+    return 1
   fi
 }
 
@@ -75,23 +79,6 @@ fi
 SPARKLE_VERSION="2.10.0"
 SPARKLE_URL="https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
 SPARKLE_SHA256="c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c"
-
-fetch() {
-  local url=$1 sha=$2 dir="$CACHE/$2" file got
-  file="$dir/$(basename "$url")"
-  if [ ! -f "$file" ]; then
-    mkdir -p "$dir" || return 1
-    echo "Downloading $url" >&2
-    curl -fL --progress-bar -o "$file.part" "$url" || { rm -f "$file.part"; return 1; }
-    got="$(shasum -a 256 "$file.part" | cut -d' ' -f1)" || { rm -f "$file.part"; return 1; }
-    [ "$got" = "$sha" ] || { echo "SHA-256 mismatch for $url (expected $sha, got ${got:-none})" >&2; rm -f "$file.part"; return 1; }
-    mv "$file.part" "$file" || return 1
-  else
-    got="$(shasum -a 256 "$file" | cut -d' ' -f1)" || return 1
-    [ "$got" = "$sha" ] || { echo "SHA-256 mismatch for $file (expected $sha, got ${got:-none})" >&2; return 1; }
-  fi
-  echo "$file"
-}
 
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in
@@ -126,76 +113,68 @@ if [ -n "${SWG_ON_MAC_COMPILE_ONLY:-}" ]; then
   exit 0
 fi
 
-# Optional driver / Wine overlay artifacts (bundled whenever present in the repository;
-# strict mode SWG_ON_MAC_REQUIRE_DRIVERS=1 enforces all of them for release builds).
+# Driver / Wine overlay artifacts, built on a Mac and bundled whenever present in the repository;
+# strict mode SWG_ON_MAC_REQUIRE_DRIVERS=1 enforces all of them for release builds.
+require_files() { # <dir> <files...>
+  local dir=$1 f
+  shift
+  for f in "$@"; do
+    [ -f "$dir/$f" ] || { echo "Incomplete $dir: missing $dir/$f" >&2; exit 1; }
+  done
+}
+prebuilt_absent() { # <dir> <what this build does without it>
+  [ -z "$REQUIRE_DRIVERS" ] || { echo "Missing $1 (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2; exit 1; }
+  echo "Note: $1 not present yet; $2"
+}
+check_patches() { # <winemac|ntdll>: the prebuilt was built from the current patches
+  local script="scripts/build-$1.sh" patches p line
+  patches="$(pin_val "$script" PATCHES)"
+  [ -n "$patches" ] || { echo "$script names no PATCHES" >&2; exit 1; }
+  for p in $patches; do
+    [ -f "patches/$p.patch" ] || { echo "Missing patches/$p.patch" >&2; exit 1; }
+    line="$(patch_lines "$p")"
+    grep -Fqx -- "$line" "prebuilt/$1/VERSION" ||
+      { echo "prebuilt/$1 was not built from current patches/$p.patch; run $script" >&2; exit 1; }
+  done
+}
+
 D9="prebuilt/d9mt"
+D9_FILES="d3d9.dll d3d9-x64.dll winemetal32.dll winemetal64.dll winemetal.so"
 HAS_D9=0
 if [ -d "$D9" ]; then
-  for f in d3d9.dll winemetal.so VERSION LICENSE; do
-    [ -f "$D9/$f" ] || { echo "Incomplete $D9: missing $D9/$f" >&2; exit 1; }
-  done
+  # shellcheck disable=SC2086 # D9_FILES is whitespace-separated paths
+  require_files "$D9" $D9_FILES VERSION LICENSE THIRD_PARTY_NOTICES.md bridge/LICENSE bridge/COPYING.LIB
+  [ -n "$(ls "$D9/LICENSES" 2>/dev/null)" ] || { echo "Incomplete $D9: missing $D9/LICENSES/" >&2; exit 1; }
   HAS_D9=1
-elif [ -n "$REQUIRE_DRIVERS" ]; then
-  echo "Missing $D9 (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2
-  exit 1
 else
-  echo "Note: $D9 not present yet; skipping bundled d9mt binaries."
+  prebuilt_absent "$D9" "skipping bundled d9mt binaries."
 fi
 
 WM="prebuilt/winemac"
 HAS_WM=0
-WINEMAC_FILES="winemac.so x86_64-windows/winemac.drv i386-windows/winemac.drv"
-WINEMAC_PATCHES=""
 if [ -d "$WM" ]; then
-  for f in $WINEMAC_FILES VERSION COPYING.LIB LICENSE; do
-    [ -f "$WM/$f" ] || { echo "Incomplete $WM: missing $WM/$f" >&2; exit 1; }
-  done
-  if [ -f scripts/build-winemac.sh ]; then
-    WINEMAC_PATCHES="$(sed -n 's/^PATCHES="\(.*\)"$/\1/p' scripts/build-winemac.sh || true)"
-    for p in $WINEMAC_PATCHES; do
-      [ ! -f "patches/$p.patch" ] || grep -q "patches/$p.patch sha256 $(shasum -a 256 "patches/$p.patch" | cut -d' ' -f1)" "$WM/VERSION" || {
-        echo "$WM was not built from current patches/$p.patch; run scripts/build-winemac.sh" >&2
-        exit 1
-      }
-    done
-  fi
+  require_files "$WM" winemac.so x86_64-windows/winemac.drv i386-windows/winemac.drv VERSION COPYING.LIB LICENSE
+  check_patches winemac
   HAS_WM=1
-elif [ -n "$REQUIRE_DRIVERS" ]; then
-  echo "Missing $WM (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2
-  exit 1
 else
-  echo "Note: $WM not present yet; skipping bundled winemac driver."
+  prebuilt_absent "$WM" "skipping bundled winemac driver."
 fi
 
 NT="prebuilt/ntdll"
 HAS_NT=0
-NTDLL_PATCHES=""
 if [ -d "$NT" ]; then
-  for f in ntdll.so VERSION COPYING.LIB LICENSE; do
-    [ -f "$NT/$f" ] || { echo "Incomplete $NT: missing $NT/$f" >&2; exit 1; }
-  done
-  NTDLL_PATCHES="$(sed -n 's/^PATCHES="\(.*\)"$/\1/p' scripts/build-ntdll.sh)"
-  [ -n "$NTDLL_PATCHES" ] || { echo "scripts/build-ntdll.sh names no PATCHES" >&2; exit 1; }
-  for p in $NTDLL_PATCHES; do
-    [ -f "patches/$p.patch" ] || { echo "Missing patches/$p.patch" >&2; exit 1; }
-    grep -q "patches/$p.patch sha256 $(shasum -a 256 "patches/$p.patch" | cut -d' ' -f1)" "$NT/VERSION" || {
-      echo "$NT was not built from current patches/$p.patch; run scripts/build-ntdll.sh" >&2
-      exit 1
-    }
-  done
+  require_files "$NT" ntdll.so VERSION COPYING.LIB LICENSE
+  check_patches ntdll
   HAS_NT=1
-elif [ -n "$REQUIRE_DRIVERS" ]; then
-  echo "Missing $NT (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2
-  exit 1
 else
-  echo "Note: $NT not present yet; skipping bundled ntdll.so (the engine's own has the msync alert_fd bug)."
+  prebuilt_absent "$NT" "skipping bundled ntdll.so (the engine's own has the msync alert_fd bug)."
 fi
 
-# Mullion (DirectX 12 driver, macOS 26.4+): bundled if MULLION_* pins exist in src/swg.sh
-# or SWG_ON_MAC_MULLION_DIR is provided for a development build.
-MULLION_COMMIT="$(sed -n 's/^MULLION_COMMIT=//p' src/swg.sh | tr -d '"' || true)"
-MULLION_URL="$(sed -n 's/^MULLION_URL=//p' src/swg.sh | tr -d '"' || true)"
-MULLION_SHA256="$(sed -n 's/^MULLION_SHA256=//p' src/swg.sh | tr -d '"' || true)"
+# Mullion (DirectX 12 driver, macOS 26.4+): the build pinned in src/swg.sh, or
+# SWG_ON_MAC_MULLION_DIR for a development build.
+MULLION_COMMIT="$(pin_val src/swg.sh MULLION_COMMIT)"
+MULLION_URL="$(pin_val src/swg.sh MULLION_URL)"
+MULLION_SHA256="$(pin_val src/swg.sh MULLION_SHA256)"
 MULLION_FILES="$(awk '
   /^MULLION_FILES="/ {
     in_var = 1
@@ -209,18 +188,18 @@ MULLION_FILES="$(awk '
     }
     if (length($0) > 0) print
   }
-' src/swg.sh || true)"
-HAS_MULLION=0
-MULLION=""
+' src/swg.sh)"
+for v in MULLION_COMMIT MULLION_URL MULLION_SHA256 MULLION_FILES; do
+  [ -n "${!v}" ] || { echo "src/swg.sh is missing $v" >&2; exit 1; }
+done
 MULLION_LOCAL=""
 if [ -n "${SWG_ON_MAC_MULLION_DIR:-}" ]; then
   [ "$CHANNEL" != release ] || { echo "SWG_ON_MAC_MULLION_DIR is for development builds only" >&2; exit 1; }
   [ -d "$SWG_ON_MAC_MULLION_DIR" ] || { echo "Missing SWG_ON_MAC_MULLION_DIR: $SWG_ON_MAC_MULLION_DIR" >&2; exit 1; }
   MULLION="$SWG_ON_MAC_MULLION_DIR"
   MULLION_LOCAL=1
-  HAS_MULLION=1
   echo "Using local Mullion from $MULLION (development build)"
-elif [ -n "$MULLION_COMMIT" ] && [ -n "$MULLION_URL" ] && [ -n "$MULLION_SHA256" ] && [ -n "$MULLION_FILES" ]; then
+else
   MULLION="$CACHE/mullion-$MULLION_COMMIT"
   if [ ! -f "$MULLION/VERSION" ]; then
     mullion_txz="$(fetch "$MULLION_URL" "$MULLION_SHA256")"
@@ -228,28 +207,15 @@ elif [ -n "$MULLION_COMMIT" ] && [ -n "$MULLION_URL" ] && [ -n "$MULLION_SHA256"
     tar -xJf "$mullion_txz" -C "$MULLION.part"
     rm -rf "$MULLION" && mv "$MULLION.part" "$MULLION"
   fi
-  HAS_MULLION=1
-elif [ -n "$REQUIRE_DRIVERS" ]; then
-  echo "src/swg.sh is missing MULLION_* pin lines (SWG_ON_MAC_REQUIRE_DRIVERS=1)" >&2
-  exit 1
-else
-  echo "Note: Mullion pins not present in src/swg.sh yet; skipping bundled Mullion."
 fi
-
-if [ "$HAS_MULLION" -eq 1 ]; then
-  if [ -z "$MULLION_FILES" ]; then
-    MULLION_FILES="x86_64-windows/d3d10core.dll x86_64-windows/d3d11.dll x86_64-windows/d3d12.dll x86_64-windows/d3d12core.dll x86_64-windows/dxgi.dll x86_64-windows/winemetal.dll x86_64-unix/winemetal.so"
-  fi
-  for f in $MULLION_FILES VERSION; do
-    [ -f "$MULLION/$f" ] || { echo "Missing $MULLION/$f (Mullion)" >&2; exit 1; }
-  done
-  if [ -z "$MULLION_LOCAL" ]; then
-    mullion_ver_commit="$(sed -n 's/^commit: //p' "$MULLION/VERSION" 2>/dev/null || true)"
-    [ "$mullion_ver_commit" = "$MULLION_COMMIT" ] || {
-      echo "Mullion VERSION commit (${mullion_ver_commit:-none}) does not match MULLION_COMMIT ($MULLION_COMMIT)" >&2
-      exit 1
-    }
-  fi
+# shellcheck disable=SC2086 # MULLION_FILES is whitespace-separated paths
+require_files "$MULLION" $MULLION_FILES VERSION
+if [ -z "$MULLION_LOCAL" ]; then
+  mullion_ver_commit="$(sed -n 's/^commit: //p' "$MULLION/VERSION")"
+  [ "$mullion_ver_commit" = "$MULLION_COMMIT" ] || {
+    echo "Mullion VERSION commit (${mullion_ver_commit:-none}) does not match MULLION_COMMIT ($MULLION_COMMIT)" >&2
+    exit 1
+  }
 fi
 
 echo "Assembling $APP"
@@ -257,7 +223,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 R="$APP/Contents/Resources"
 
-sed -e "s/@VERSION@/$APP_VERSION/g" -e "s/@BUILD@/$BUNDLE_VERSION/g" -e "s/@CHANNEL@/$CHANNEL/g" \
+sed -e "s/@VERSION@/$APP_VERSION/g" -e "s/@BUILD@/$BUNDLE_VERSION/g" \
   src/Info.plist >"$APP/Contents/Info.plist"
 [ "$CHANNEL" = release ] || plutil -replace SUEnableAutomaticChecks -bool NO "$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist"
@@ -291,25 +257,18 @@ clang -O2 -arch x86_64 -arch arm64 -mmacosx-version-min="$MACOS_MIN" \
 # Bundle d9mt when present
 if [ "$HAS_D9" -eq 1 ]; then
   mkdir -p "$R/d9mt"
-  for f in d3d9.dll d3d9-x64.dll winemetal.dll winemetal64.dll winemetal32.dll VERSION; do
-    [ ! -f "$D9/$f" ] || install -m 644 "$D9/$f" "$R/d9mt/$f"
+  for f in $D9_FILES VERSION; do
+    case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
+    install -m "$mode" "$D9/$f" "$R/d9mt/$f"
   done
-  install -m 755 "$D9/winemetal.so" "$R/d9mt/winemetal.so"
 fi
 
-# Bundle Mullion when present
-if [ "$HAS_MULLION" -eq 1 ]; then
-  mkdir -p "$R/mullion/x86_64-windows" "$R/mullion/x86_64-unix"
-  for f in $MULLION_FILES; do
-    case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
-    install -m "$mode" "$MULLION/$f" "$R/mullion/$f"
-  done
-  install -m 644 "$MULLION/VERSION" "$R/mullion/VERSION"
-  if [ -n "$MULLION_LOCAL" ]; then
-    # shellcheck disable=SC2086 # MULLION_FILES is whitespace-separated paths
-    ( cd "$R/mullion" && shasum -a 256 VERSION $MULLION_FILES | shasum -a 256 | cut -d' ' -f1 ) >"$R/mullion/LOCAL"
-  fi
-fi
+# Bundle Mullion
+mkdir -p "$R/mullion/x86_64-windows" "$R/mullion/x86_64-unix"
+for f in $MULLION_FILES VERSION; do
+  case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
+  install -m "$mode" "$MULLION/$f" "$R/mullion/$f"
+done
 
 # Bundle patched winemac / ntdll when present
 if [ "$HAS_WM" -eq 1 ] || [ "$HAS_NT" -eq 1 ]; then
@@ -329,47 +288,31 @@ fi
 L="$R/Licenses"
 mkdir -p "$L/sparkle" "$L/fonts"
 cp LICENSE "$L/SWG-on-Mac-LICENSE.txt"
-[ ! -f THIRD_PARTY_NOTICES.md ] || cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
+cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
 cp "$SPARKLE/LICENSE" "$L/sparkle/LICENSE"
 cp src/fonts/Unbounded-OFL.txt src/fonts/JetBrainsMono-OFL.txt "$L/fonts/"
 
 if [ "$HAS_D9" -eq 1 ]; then
-  mkdir -p "$L/d9mt"
-  for f in LICENSE THIRD_PARTY_NOTICES.md; do
-    [ ! -f "$D9/$f" ] || cp "$D9/$f" "$L/d9mt/"
-  done
-  [ ! -d "$D9/LICENSES" ] || cp -R "$D9/LICENSES" "$L/d9mt/"
-  if [ -d "$D9/bridge" ]; then
-    mkdir -p "$L/d9mt/bridge"
-    for f in LICENSE COPYING.LIB; do
-      [ ! -f "$D9/bridge/$f" ] || cp "$D9/bridge/$f" "$L/d9mt/bridge/"
-    done
-  fi
+  mkdir -p "$L/d9mt/bridge"
+  cp -R "$D9/LICENSE" "$D9/THIRD_PARTY_NOTICES.md" "$D9/LICENSES" "$L/d9mt/"
+  cp "$D9/bridge/LICENSE" "$D9/bridge/COPYING.LIB" "$L/d9mt/bridge/"
 fi
 
-if [ "$HAS_MULLION" -eq 1 ]; then
-  mkdir -p "$L/mullion"
-  for f in LICENSE LICENSE-LLVM.txt SOURCE VERSION; do
-    [ ! -f "$MULLION/$f" ] || cp "$MULLION/$f" "$L/mullion/"
-  done
-  [ ! -d "$MULLION/licenses" ] || cp -R "$MULLION/licenses" "$L/mullion/"
-fi
+mkdir -p "$L/mullion"
+for f in LICENSE LICENSE-LLVM.txt SOURCE VERSION; do
+  [ ! -f "$MULLION/$f" ] || cp "$MULLION/$f" "$L/mullion/"
+done
+[ ! -d "$MULLION/licenses" ] || cp -R "$MULLION/licenses" "$L/mullion/"
 
-if [ "$HAS_WM" -eq 1 ]; then
-  mkdir -p "$L/winemac"
-  cp "$WM/COPYING.LIB" "$WM/LICENSE" "$WM/VERSION" "$L/winemac/"
-  for p in $WINEMAC_PATCHES; do
-    [ ! -f "patches/$p.patch" ] || cp "patches/$p.patch" "$L/winemac/"
-  done
-fi
-
-if [ "$HAS_NT" -eq 1 ]; then
-  mkdir -p "$L/ntdll"
-  cp "$NT/COPYING.LIB" "$NT/LICENSE" "$NT/VERSION" "$L/ntdll/"
-  for p in $NTDLL_PATCHES; do
-    [ ! -f "patches/$p.patch" ] || cp "patches/$p.patch" "$L/ntdll/"
-  done
-fi
+wine_licenses() { # <winemac|ntdll>: Wine's licenses and the patches
+  local patches p
+  patches="$(pin_val "scripts/build-$1.sh" PATCHES)"
+  mkdir -p "$L/$1"
+  cp "prebuilt/$1/COPYING.LIB" "prebuilt/$1/LICENSE" "prebuilt/$1/VERSION" "$L/$1/"
+  for p in $patches; do cp "patches/$p.patch" "$L/$1/"; done
+}
+if [ "$HAS_WM" -eq 1 ]; then wine_licenses winemac; fi
+if [ "$HAS_NT" -eq 1 ]; then wine_licenses ntdll; fi
 
 cat >"$L/README.txt" <<EOF
 SWG on Mac $APP_VERSION - licenses
@@ -384,8 +327,8 @@ Fonts/: Unbounded (https://github.com/googlefonts/unbounded) and JetBrains Mono
 (https://github.com/JetBrains/JetBrainsMono), unmodified: SIL Open Font License 1.1, see
 fonts/Unbounded-OFL.txt and fonts/JetBrainsMono-OFL.txt.
 
-Bundled graphics drivers (d9mt, Mullion) and Wine driver patches (winemac, ntdll), when included
-in this bundle, carry their respective licenses in subdirectories here and in THIRD_PARTY_NOTICES.md.
+Bundled graphics drivers (Mullion and, when included in this bundle, d9mt) and Wine driver patches
+(winemac, ntdll) carry their respective licenses in subdirectories here and in THIRD_PARTY_NOTICES.md.
 
 Not included in this app: the Wine engine (downloaded on demand from jdrly/wine-engine), Microsoft
 d3dx9_31.dll (downloaded on demand for DirectX 9 servers), and any SWG server's launcher, game
@@ -393,30 +336,21 @@ client, or game assets.
 EOF
 
 # Write app.properties and VERSIONS
-feed_url="$(plutil -extract SUFeedURL raw src/Info.plist)"
-printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s\n' \
-  "$APP_VERSION" "$BUNDLE_VERSION" "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$feed_url" \
-  >"$R/app.properties"
+printf 'version=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\n' \
+  "$APP_VERSION" "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" >"$R/app.properties"
 
-if tree="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)"; then
-  if [ -z "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
-    SOURCE="$tree clean"
-  else
-    SOURCE="$tree changed"
-  fi
-else
-  SOURCE="unknown"
+SOURCE="unknown"
+if tree="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" && changes="$(git -C "$ROOT" status --porcelain)"; then
+  if [ -z "$changes" ]; then SOURCE="$tree clean"; else SOURCE="$tree changed"; fi
 fi
 
 d9_ver="none"
 [ "$HAS_D9" -eq 0 ] || d9_ver="$(cat "$D9/VERSION")"
-mullion_ver="none"
-if [ "$HAS_MULLION" -eq 1 ]; then
-  if [ -n "$MULLION_LOCAL" ]; then
-    mullion_ver="local-$(cut -c1-12 "$R/mullion/LOCAL")"
-  else
-    mullion_ver="${MULLION_COMMIT:0:7}"
-  fi
+if [ -n "$MULLION_LOCAL" ]; then
+  # shellcheck disable=SC2086 # MULLION_FILES is whitespace-separated paths
+  mullion_ver="local-$(cd "$R/mullion" && shasum -a 256 VERSION $MULLION_FILES | shasum -a 256 | cut -c1-12)"
+else
+  mullion_ver="${MULLION_COMMIT:0:7}"
 fi
 engine_id="$(sed -n 's/^ENGINE_ID="\([^"]*\)"$/\1/p' src/swg.sh | head -n 1 || true)"
 engine_id="${engine_id:-unknown}"
@@ -429,10 +363,10 @@ printf 'app %s\nd9mt %s\nmullion %s\nengine %s\nsparkle %s\nsdk %s\nsource %s\n'
 icon="$CACHE/AppIcon"
 rm -rf "$icon"
 mkdir -p "$icon"
-min_os="$(plutil -extract LSMinimumSystemVersion raw src/Info.plist)"
 xcrun actool "$ROOT/src/AppIcon.icon" --compile "$icon" --platform macosx \
-  --minimum-deployment-target "$min_os" \
-  --app-icon AppIcon --output-partial-info-plist "$icon/partial.plist" >"$icon/actool.txt"
+  --minimum-deployment-target "$MACOS_MIN" \
+  --app-icon AppIcon --output-partial-info-plist "$icon/partial.plist" >"$icon/actool.txt" 2>&1 ||
+  { cat "$icon/actool.txt" >&2; exit 1; }
 [ -f "$icon/Assets.car" ] && [ -f "$icon/AppIcon.icns" ] || { cat "$icon/actool.txt" >&2; exit 1; }
 cp "$icon/Assets.car" "$icon/AppIcon.icns" "$R/"
 

@@ -40,11 +40,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
-      - name: Fixture tests (Linux)
-        run: FIXTURE_ROOT="$RUNNER_TEMP/fixtures" scripts/test-fixtures.sh
-
-      - name: Sandbox helper checks (Linux)
-        run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh sandbox-isolation
+      - name: Sandbox & fixture tests (Linux)
+        run: SANDBOX_ROOT="$RUNNER_TEMP/sandbox" scripts/test-sandbox.sh
 
   bash-syntax:
     runs-on: nomac
@@ -106,9 +103,6 @@ jobs:
   build:
     runs-on: nomac
     timeout-minutes: 25
-    env:
-      # The runner's SDK is newer than its macOS; without this, compiled tools need the SDK's macOS
-      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,19 +136,25 @@ jobs:
             Contents/Resources/Licenses/sparkle/LICENSE \
             Contents/Resources/Licenses/fonts/Unbounded-OFL.txt \
             Contents/Resources/Licenses/fonts/JetBrainsMono-OFL.txt \
-            Contents/Resources/Licenses/README.txt; do
+            Contents/Resources/Licenses/README.txt \
+            Contents/Resources/Licenses/THIRD_PARTY_NOTICES.md \
+            Contents/Resources/mullion/VERSION \
+            Contents/Resources/mullion/x86_64-windows/{d3d10core,d3d11,d3d12,d3d12core,dxgi,winemetal}.dll \
+            Contents/Resources/mullion/x86_64-unix/winemetal.so \
+            Contents/Resources/Licenses/mullion/{LICENSE,LICENSE-LLVM.txt,SOURCE,VERSION,licenses}; do
             [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
           done
 
-          # Verify optional driver / winemac / ntdll / notice artifacts whenever present in repo
+          # Verify optional driver / winemac / ntdll artifacts whenever present in repo
           if [ -d prebuilt/d9mt ]; then
-            for f in Contents/Resources/d9mt/d3d9.dll Contents/Resources/d9mt/winemetal.so Contents/Resources/Licenses/d9mt/LICENSE; do
-              [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+            for f in d9mt/{d3d9.dll,d3d9-x64.dll,winemetal32.dll,winemetal64.dll,winemetal.so} \
+              Licenses/d9mt/{LICENSE,LICENSES,THIRD_PARTY_NOTICES.md,bridge/LICENSE,bridge/COPYING.LIB}; do
+              [ -e "$app/Contents/Resources/$f" ] || { echo "missing: Contents/Resources/$f"; exit 1; }
             done
           fi
           if [ -d prebuilt/winemac ]; then
-            for f in Contents/Resources/wine/winemac.so Contents/Resources/Licenses/winemac/COPYING.LIB; do
-              [ -e "$app/$f" ] || { echo "missing: $f"; exit 1; }
+            for f in wine/winemac.so wine/{x86_64,i386}-windows/winemac.drv Licenses/winemac/{COPYING.LIB,LICENSE,VERSION}; do
+              [ -e "$app/Contents/Resources/$f" ] || { echo "missing: Contents/Resources/$f"; exit 1; }
             done
           fi
           if [ -d prebuilt/ntdll ]; then
@@ -162,21 +162,19 @@ jobs:
               [ -e "$app/Contents/Resources/$f" ] || { echo "missing: Contents/Resources/$f"; exit 1; }
             done
           fi
-          if [ -f THIRD_PARTY_NOTICES.md ]; then
-            [ -e "$app/Contents/Resources/Licenses/THIRD_PARTY_NOTICES.md" ] || { echo "missing: THIRD_PARTY_NOTICES.md"; exit 1; }
-          fi
 
           for h in "$app/Contents/Resources/helpers/"*; do
             [ "$(lipo -archs "$h")" = "x86_64 arm64" ] || { echo "not universal: $h"; exit 1; }
           done
 
-          # Every Mach-O in the bundle must allow macOS 26.0
+          # Every slice of every Mach-O in the bundle must allow macOS 26.0
           bad=0
           while IFS= read -r -d '' f; do
             file -b "$f" | grep -q '^Mach-O' || continue
-            m="$(vtool -show-build "$f" 2>/dev/null | awk '/minos/ { print $2; exit }')"
-            if [ -z "$m" ] || [ "${m%%.*}" -gt 26 ]; then
-              echo "needs macOS $m: ${f#"$app"/}"
+            mins="$(vtool -show-build "$f" | awk '$1 == "minos" { print $2 }')"
+            if [ "$(wc -w <<<"$mins")" -ne "$(lipo -archs "$f" | wc -w)" ] ||
+              [ "$(printf '%s\n26.0\n' "$mins" | sort -V | tail -n 1)" != 26.0 ]; then
+              echo "a slice needs a newer macOS than 26.0 or names none (minos ${mins:-none}): ${f#"$app"/}"
               bad=1
             fi
           done < <(find "$app" -type f -print0)
