@@ -2,8 +2,8 @@
 // swtor-on-mac: SUFeedURL and SUPublicEDKey live in Info.plist, and the update flow
 // renders in a native SwiftUI Liquid Glass window instead of Sparkle's default UI.
 //
-// Development builds (compiled with -D SWG_DEV, SWGChannel dev in Info.plist, version
-// X.Y.Z-dev.N) disable automatic update checks; manual "Check for Updates…" still works.
+// Development builds (compiled with -D SWG_DEV, version X.Y.Z-dev.N) disable automatic
+// update checks; manual "Check for Updates…" still works.
 //
 // For local testing, `defaults write cz.jandrly.swgonmac SWGUpdateFeedURL <url>` overrides
 // the appcast URL (Sparkle permits http only on 127.0.0.1/localhost).

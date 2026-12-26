@@ -51,13 +51,13 @@ Standard macOS roots under `$HOME`:
 - **App support (`$SWG_APP_SUPPORT`):** `~/Library/Application Support/SWG on Mac/`
 - **Caches (`$SWG_CACHES`):** `~/Library/Caches/SWG on Mac/`
 - **Logs (`$SWG_LOGS`):** `~/Library/Logs/SWG on Mac/`
-- **Per-user temp and cache (`$USER_TMP`, `$USER_CACHE`):** `getconf DARWIN_USER_TEMP_DIR` and
-  `getconf DARWIN_USER_CACHE_DIR`
+- **Per-user temp (`$USER_TMP`):** `getconf DARWIN_USER_TEMP_DIR`
 
 ```text
 ~/Library/Application Support/SWG on Mac/
 ├── app.json                          # App-level state (schemaVersion, activeServerId, checkForUpdates)
 ├── .app.lock/                        # Atomic lock directory serializing writes to app.json
+├── .engine.lock/                     # Atomic lock directory serializing changes to engines/ and gamemode/
 ├── engines/
 │   └── <engine-id>/                  # Shared unpacked & patched Wine engine (e.g. cx-26.3.0-8-x86_64)
 │       ├── .engine-stamp             # Engine archive & patch verification marker
@@ -109,7 +109,6 @@ absolute POSIX path, mirroring `SWTOR_ON_MAC_ROOT`), all paths redirect inside t
 - `H="$SWG_ON_MAC_ROOT/home"` (so `$SWG_APP_SUPPORT`, `$SWG_CACHES`, and `$SWG_LOGS` resolve under
   `$H/Library/...`)
 - `USER_TMP="$SWG_ON_MAC_ROOT/usertmp"`
-- `USER_CACHE="$SWG_ON_MAC_ROOT/usercache"`
 - Every Wine invocation in sandbox mode exports `HOME="$H"` so `wineboot` shell-folder symlinks and
   Wine's `Z:` drive mappings stay inside `$SWG_ON_MAC_ROOT` and never reach the real `$HOME`.
 
@@ -175,8 +174,9 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
   reset, and remove operation through `src/swg.sh`.
 - **Per-target locking and atomic writes:** `src/swg.sh` acquires an atomic lock directory
   (`mkdir "$SWG_APP_SUPPORT/servers/<id>/.lock"` for server mutations;
-  `mkdir "$SWG_APP_SUPPORT/.app.lock"` for `app.json`), writes the owner's PID inside the lock
-  directory (`pid`), reads the existing file under the lock, and writes updates atomically via a
+  `mkdir "$SWG_APP_SUPPORT/.app.lock"` for `app.json`;
+  `mkdir "$SWG_APP_SUPPORT/.engine.lock"` for the shared engine and Game Mode bundle), writes the
+  owner's PID inside the lock directory (`pid`), reads the existing file under the lock, and writes updates atomically via a
   sibling temp file in the same directory followed by `mv`. If a lock directory is left behind after a
   crash or force-quit (the recorded PID is no longer alive per `kill -0`), the backend reclaims the
   stale lock before proceeding. When creating a new server instance, `src/swg.sh` reserves the slug
@@ -186,7 +186,7 @@ Both `src/swg.sh` (#4) and the SwiftUI app (#6) share one JSON contract.
   with a clear error rather than overwriting user metadata with defaults.
 - **Shell JSON tooling and no JSON `null`:** On macOS, `src/swg.sh` uses Apple's built-in `plutil`
   (zero external dependencies on a stock Mac without Xcode Command Line Tools, matching
-  `swtor-on-mac`'s `som.sh`; Linux CI sandbox tests use `jq` or `python3` behind the same shell
+  `swtor-on-mac`'s `som.sh`; Linux CI sandbox tests use `jq` behind the same shell
   helper functions). Because `plutil` rejects JSON `null`, **JSON `null` is forbidden** in
   `instance.json` and `app.json`: unset optional fields are always omitted.
 - **Canonical settings and per-driver retention:** `instance.json` is the single source of truth for

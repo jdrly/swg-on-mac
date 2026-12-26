@@ -66,8 +66,6 @@ ENGINE_WINEMAC_PE32_SHA256="2de18f69739238fa5c6e1c4e9def2c153a7d96dd8502019d3977
 # Contents/Resources/mullion/ at app build time (never downloaded at runtime).
 # shellcheck disable=SC2034 # read by build.sh and scripts/check-mullion-pin.sh
 MULLION_COMMIT="6ef43e235112917c637085a277b782d1332f848b"
-# shellcheck disable=SC2034 # read by scripts/check-mullion-pin.sh
-MULLION_TITLE="Mullion (jdrly/mullion 6ef43e2)"
 # shellcheck disable=SC2034 # read by build.sh and scripts/check-mullion-pin.sh
 MULLION_URL="https://github.com/jdrly/mullion/releases/download/swtor-builds/mullion-swtor-6ef43e235112917c637085a277b782d1332f848b.tar.xz"
 # shellcheck disable=SC2034 # read by scripts/check-mullion-pin.sh

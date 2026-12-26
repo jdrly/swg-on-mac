@@ -213,8 +213,6 @@ struct SystemStatus: Equatable, Sendable {
 
   var version: String { raw["version"] ?? "?" }
   var macosVersion: String { raw["macos_version"] ?? "?" }
-  var arch: String { raw["arch"] ?? "arm64" }
-  var appleSilicon: Bool { arch == "arm64" }
   var rosettaInstalled: Bool { raw["rosetta"] == "yes" }
   var mullionSupported: Bool { raw["mullion_supported"] == "yes" }
   var engineId: String { raw["engine_id"] ?? "cx-26.3.0-8-x86_64" }
@@ -238,8 +236,6 @@ struct SystemStatus: Equatable, Sendable {
     let tag = mullionSupported ? "DX12 ready" : "DX9 only"
     return "\(macosVersion) (\(tag))"
   }
-
-  var allGood: Bool { appleSilicon && rosettaInstalled }
 
   static func parse(_ output: String) -> SystemStatus {
     SystemStatus(raw: parseKeyValues(output))
@@ -602,7 +598,6 @@ final class ServerStore {
   var step = ""
   var progress: TransferProgress?
   var log: [String] = []
-  var lastCandidates: [String] = []
   var lastCreatedId: String?
   var pendingExecutableSelectionServerId: String?
 
@@ -1103,7 +1098,6 @@ final class ServerStore {
     step = kind.title + "…"
     progress = nil
     log = []
-    lastCandidates = []
     lastCreatedId = nil
     lastError = nil
     doneMessage = nil
@@ -1230,9 +1224,6 @@ final class ServerStore {
       doneMessage = String(line.dropFirst(6))
     } else if line.hasPrefix("id=") {
       lastCreatedId = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
-    } else if line.hasPrefix("candidate=") {
-      let candidate = String(line.dropFirst(10)).trimmingCharacters(in: .whitespacesAndNewlines)
-      if !candidate.isEmpty { lastCandidates.append(candidate) }
     }
   }
 

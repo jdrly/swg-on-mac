@@ -257,7 +257,6 @@ enum SelfTest {
     version=0.1.0
     channel=release
     macos_version=26.4
-    arch=arm64
     rosetta=yes
     mullion_supported=yes
     engine_id=cx-26.3.0-8-x86_64
@@ -266,7 +265,7 @@ enum SelfTest {
     engine_ready=no
     """
     let parsed = SystemStatus.parse(statusSample)
-    guard parsed.appleSilicon, parsed.rosettaInstalled, parsed.mullionSupported,
+    guard parsed.rosettaInstalled, parsed.mullionSupported,
           parsed.shortEngineTitle == "CrossOver 26.3"
     else {
       fputs("self-test failed: SystemStatus.parse mismatch\n", stderr)
@@ -357,7 +356,7 @@ struct SWGonMacApp: App {
           NSApp.activate()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-          if !store.isBusy { store.refresh() }
+          if !store.isBusy && !store.savingSetting { store.refresh() }
         }
     }
     .windowStyle(.hiddenTitleBar)

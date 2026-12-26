@@ -733,8 +733,8 @@ private struct ThisMacPanel: View {
     VStack(alignment: .leading, spacing: 8) {
       SectionLabel(title: "THIS MAC") {
         HUDNote(
-          text: status.allGood ? "ALL GOOD" : "CHECK SETUP",
-          color: status.allGood ? Brand.fg3 : Brand.warning
+          text: status.rosettaInstalled ? "ALL GOOD" : "CHECK SETUP",
+          color: status.rosettaInstalled ? Brand.fg3 : Brand.warning
         )
       }
 
