@@ -1804,6 +1804,7 @@ fx_arm64_engine() {
     SWG_APP_NAME=stale SWG_APP_ICON=stale SWG_APP_BUNDLE=stale SWG_APP_BUNDLE_ID=stale)
   mkdir -p "$SWG_ON_MAC_ROOT" "$res"
   cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
+  cp "$REPO/prebuilt.lock" "$res/"
   echo "the app's icon" >"$res/AppIcon.icns"
   /bin/bash "$REPO/scripts/stage-components.sh" --standin "$SWG_ON_MAC_ARM64_COMPONENTS"
   plant_stub_d3dx9
@@ -1822,6 +1823,15 @@ fx_arm64_engine() {
     grep -qxF "SWG_ENGINE=\"$FX_A64_RT\"" "$APP_SUP/servers/$id/runtime/env"
   check "server-create doesn't install the engine" test ! -e "$APP_SUP/engines/$eid"
   fx_a64_swg server-remove "$id" --delete-game >/dev/null
+
+  # Mach9's pins come only from prebuilt.lock, and only macOS 27 needs them
+  mkdir -p "$ROOT/a64-nolock/res"
+  cp "$SWG_SH" "$ROOT/a64-nolock/res/"
+  refuses "no prebuilt.lock: refused" "prebuilt.lock is missing or invalid" /bin/bash "$ROOT/a64-nolock/res/swg.sh" status
+  check "no prebuilt.lock: macOS 26 doesn't need it" \
+    env SWG_ON_MAC_MACOS_VERSION=26.4 /bin/bash "$ROOT/a64-nolock/res/swg.sh" status >/dev/null
+  sed '/^mach9_sha256=/d' "$REPO/prebuilt.lock" >"$ROOT/a64-nolock/res/prebuilt.lock"
+  refuses "prebuilt.lock without mach9_sha256: refused" "prebuilt.lock is missing or invalid" /bin/bash "$ROOT/a64-nolock/res/swg.sh" status
 
   # Mach9 from its archive, with the ARM64 components over it
   fx_a64_pack

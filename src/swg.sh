@@ -153,11 +153,11 @@ read_mach9_lock() {
 
 # The app has prebuilt.lock in its Resources, a source checkout beside src/
 select_arm64_engine() {
-  local mach9_version="v0.8.1" mach9_size=114815804
-  local mach9_url="https://github.com/athei/mach9/releases/download/v0.8.1/wine-v0.8.1-macos-arm64.tar.xz"
-  local mach9_api_url="https://api.github.com/repos/athei/mach9/releases/assets/892388587"
-  local mach9_sha256="8919bf14223fe977c82be975122d651f3c5d4e9508d28d2f9ad1a7598b933a25"
-  read_mach9_lock "$RES/prebuilt.lock" || read_mach9_lock "$RES/../prebuilt.lock" || true
+  local mach9_version mach9_url mach9_api_url mach9_size mach9_sha256
+  if ! read_mach9_lock "$RES/prebuilt.lock" && ! read_mach9_lock "$RES/../prebuilt.lock"; then
+    echo "@error prebuilt.lock is missing or invalid. Reinstall SWG on Mac."
+    exit 1
+  fi
   ENGINE_ID="mach9-${mach9_version}-arm64"
   ENGINE_ARCH="aarch64"
   ENGINE_TITLE="Mach9 ${mach9_version} (ARM64EC + FEX)"
