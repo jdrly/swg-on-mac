@@ -379,7 +379,7 @@ json_plutil_type() { plutil -type "$2" "$1" 2>/dev/null || true; }
 
 json_has() {
   case "$JSON_TOOL" in
-    plutil) [ -n "$(json_plutil_type "$1" "$2")" ] ;;
+    plutil) plutil -type "$2" "$1" >/dev/null 2>&1 ;;
     jq) json_jq "$1" "$2" 'true' >/dev/null ;;
   esac
 }
@@ -390,8 +390,8 @@ json_get() {
     plutil)
       # Without this check plutil prints the number of items of an array or object
       case "$(json_plutil_type "$1" "$2")" in
-        string|bool|integer|float) plutil -extract "$2" raw -o - "$1" 2>/dev/null ;;
-        *) return 1 ;;
+        array|dictionary) return 1 ;;
+        *) plutil -extract "$2" raw -o - "$1" 2>/dev/null ;;
       esac
       ;;
     jq) json_jq "$1" "$2" 'if type == "string" or type == "number" or type == "boolean" then tostring else error("not scalar") end' ;;
@@ -1429,7 +1429,7 @@ EOF
 # One process at a time changes the engine and the Game Mode bundle, which all servers share. The
 # others wait for it, also through a long download.
 lock_engine() {
-  [ ! -d "$ENGINE_LOCK" ] || step "Waiting for another Wine engine setup to finish"
+  [ -n "$DRY" ] || [ ! -d "$ENGINE_LOCK" ] || step "Waiting for another Wine engine setup to finish"
   lock_acquire "$ENGINE_LOCK" 3600
 }
 
@@ -1858,7 +1858,6 @@ require_server() {
   [ -f "$(server_json "$1")" ] || die "Server instance not found: $1"
 }
 
-# Lock an existing server and load it into INST_*
 open_server() {
   require_server "$1"
   lock_acquire "$(server_lock "$1")"
