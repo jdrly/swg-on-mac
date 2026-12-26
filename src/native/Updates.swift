@@ -12,7 +12,7 @@ import AppKit
 import Sparkle
 import SwiftUI
 
-@MainActor
+@MainActor @Observable
 final class Updates: NSObject, SPUUpdaterDelegate {
   static let appBundleID = "cz.jandrly.swgonmac"
   static let feedOverrideKey = "SWGUpdateFeedURL"
@@ -24,13 +24,13 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   #endif
 
   private(set) var updater: SPUUpdater?
-  private var userDriver: UserDriver?
-  private var heldInstall: (() -> Void)?
+  @ObservationIgnored private var userDriver: UserDriver?
+  @ObservationIgnored private var heldInstall: (() -> Void)?
 
   // True while a server install, link, launch, reset or removal is running
-  var isBusy: () -> Bool = { false }
-  var sheetOpen: () -> Bool = { false }
-  var closeSheets: () -> Void = {}
+  @ObservationIgnored var isBusy: () -> Bool = { false }
+  @ObservationIgnored var sheetOpen: () -> Bool = { false }
+  @ObservationIgnored var closeSheets: () -> Void = {}
 
   func start() {
     let app = Bundle.main
@@ -38,7 +38,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
       NSLog("SWG on Mac: not running as %@; update checks disabled", Updates.appBundleID)
       return
     }
-    let driver = UserDriver(host: app)
+    let driver = UserDriver()
     let updater = SPUUpdater(hostBundle: app, applicationBundle: app, userDriver: driver, delegate: self)
     do {
       try updater.start()
@@ -66,10 +66,16 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   }
 
   func operationIdle() {
-    guard let install = heldInstall else { return }
+    guard !isBusy(), let install = heldInstall else { return }
     heldInstall = nil
     NSLog("SWG on Mac: operation finished; installing held update")
-    install()
+    if sheetOpen() { installAfterClosingSheets(install) } else { install() }
+  }
+
+  // An open sheet would keep the app from quitting for the relaunch
+  private func installAfterClosingSheets(_ install: @escaping () -> Void) {
+    closeSheets()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { install() }
   }
 
   // MARK: SPUUpdaterDelegate
@@ -86,8 +92,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   ) -> Bool {
     if !isBusy() {
       guard sheetOpen() else { return false }
-      closeSheets()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { installHandler() }
+      installAfterClosingSheets(installHandler)
       return true
     }
     NSLog("SWG on Mac: holding update %@ until current operation finishes", item.displayVersionString)
@@ -106,17 +111,11 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 @MainActor
 final class UserDriver: NSObject, SPUUserDriver {
   let window: UpdateWindow
-  private let host: Bundle
 
-  init(host: Bundle) {
-    self.host = host
-    let version = host.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+  override init() {
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     window = UpdateWindow(currentVersion: version, icon: NSApp.applicationIconImage)
     super.init()
-  }
-
-  private static func choice(_ value: Int) -> SPUUserUpdateChoice {
-    value == 0 ? .install : value == 2 ? .skip : .dismiss
   }
 
   private func cancelPreparedInstall(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
@@ -151,10 +150,10 @@ final class UserDriver: NSObject, SPUUserDriver {
       notesFormat: appcastItem.itemDescriptionFormat ?? "html",
       readyToInstall: ready
     ) { [weak self] choice in
-      if ready && choice == 1 {
+      if ready && choice == .dismiss {
         self?.cancelPreparedInstall(reply)
       } else {
-        reply(UserDriver.choice(choice))
+        reply(choice)
       }
     }
   }
@@ -172,8 +171,7 @@ final class UserDriver: NSObject, SPUUserDriver {
   }
 
   func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
-    let version = host.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-    window.showUpToDate("SWG on Mac \(version) is the latest version.", acknowledge: acknowledgement)
+    window.showUpToDate(acknowledge: acknowledgement)
   }
 
   func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
@@ -202,7 +200,7 @@ final class UserDriver: NSObject, SPUUserDriver {
 
   func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
     window.showReadyToInstall { [weak self] choice in
-      if choice == 1 { self?.cancelPreparedInstall(reply) } else { reply(UserDriver.choice(choice)) }
+      if choice == .dismiss { self?.cancelPreparedInstall(reply) } else { reply(choice) }
     }
   }
 
@@ -210,7 +208,7 @@ final class UserDriver: NSObject, SPUUserDriver {
     withApplicationTerminated applicationTerminated: Bool,
     retryTerminatingApplication: @escaping () -> Void
   ) {
-    window.showInstalling()
+    window.showInstalling(retry: applicationTerminated ? nil : retryTerminatingApplication)
   }
 
   func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
@@ -219,7 +217,7 @@ final class UserDriver: NSObject, SPUUserDriver {
   }
 
   func showUpdateInFocus() {
-    window.bringToFront()
+    window.showAgain()
   }
 
   func dismissUpdateInstallation() {
@@ -260,6 +258,7 @@ final class UpdateModel {
   var onSkip: (() -> Void)?
   var onCancel: (() -> Void)?
   var onAcknowledge: (() -> Void)?
+  var onRetryQuit: (() -> Void)?
 
   init(currentVersion: String, icon: NSImage) {
     self.currentVersion = currentVersion
@@ -272,6 +271,7 @@ final class UpdateModel {
     onSkip = nil
     onCancel = nil
     onAcknowledge = nil
+    onRetryQuit = nil
   }
 }
 
@@ -297,19 +297,19 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     notes: String,
     notesFormat: String,
     readyToInstall: Bool,
-    reply: @escaping (Int) -> Void
+    reply: @escaping (SPUUserUpdateChoice) -> Void
   ) {
     model.clearActions()
     model.update = .init(version: version, notes: notes, notesFormat: notesFormat, readyToInstall: readyToInstall)
     var replied = false
-    let once: (Int) -> Void = { choice in
+    let once: (SPUUserUpdateChoice) -> Void = { choice in
       guard !replied else { return }
       replied = true
       reply(choice)
     }
-    model.onInstall = { once(0) }
-    model.onLater = { once(1) }
-    model.onSkip = { once(2) }
+    model.onInstall = { once(.install) }
+    model.onLater = { once(.dismiss) }
+    model.onSkip = { once(.skip) }
     show(.found)
   }
 
@@ -338,15 +338,20 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
   }
 
   func showExtracting(_ progress: Double) {
+    // Each progress step must not reopen the window or bring it to the front
+    if case .extracting = model.phase {
+      model.phase = .extracting(progress)
+      return
+    }
     model.clearActions()
     show(.extracting(progress))
   }
 
-  func showReadyToInstall(reply: @escaping (Int) -> Void) {
+  func showReadyToInstall(reply: @escaping (SPUUserUpdateChoice) -> Void) {
     model.clearActions()
     var replied = false
-    model.onInstall = { if !replied { replied = true; reply(0) } }
-    model.onLater = { if !replied { replied = true; reply(1) } }
+    model.onInstall = { if !replied { replied = true; reply(.install) } }
+    model.onLater = { if !replied { replied = true; reply(.dismiss) } }
     show(.ready)
   }
 
@@ -356,24 +361,33 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     show(.held)
   }
 
-  func showInstalling() {
+  // retry asks the app to quit again: something can stop the first attempt
+  func showInstalling(retry: (() -> Void)?) {
     model.clearActions()
+    model.onRetryQuit = retry
     show(.installing)
   }
 
-  func showUpToDate(_ message: String, acknowledge: @escaping () -> Void) {
+  func showUpToDate(acknowledge: @escaping () -> Void) {
     model.clearActions()
+    model.update = nil
     model.onAcknowledge = { [weak self] in acknowledge(); self?.close() }
-    show(.upToDate(message))
+    show(.upToDate("SWG on Mac \(model.currentVersion) is the latest version."))
   }
 
   func showError(_ message: String, acknowledge: @escaping () -> Void) {
     model.clearActions()
+    model.update = nil
     model.onAcknowledge = { [weak self] in acknowledge(); self?.close() }
     show(.failed(message))
   }
 
-  func bringToFront() {
+  // Reopens the window if it was closed while the update went on
+  func showAgain() {
+    if window == nil { show(model.phase) } else { bringToFront() }
+  }
+
+  private func bringToFront() {
     guard let window else { return }
     NSApp.activate()
     window.makeKeyAndOrderFront(nil)
@@ -384,6 +398,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     window?.delegate = nil
     window?.close()
     window = nil
+    model.update = nil
   }
 
   private func show(_ phase: UpdateModel.Phase) {
@@ -420,10 +435,12 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    let action = model.onCancel ?? model.onLater ?? model.onAcknowledge
-    model.clearActions()
     window = nil
-    action?()
+    // Without one of these the update goes on, and showAgain needs the remaining actions
+    if let action = model.onCancel ?? model.onLater ?? model.onAcknowledge {
+      model.clearActions()
+      action()
+    }
     return true
   }
 }
@@ -501,7 +518,7 @@ private struct NotesCard: View {
   }
 }
 
-private struct ReleaseNotes: View {
+struct ReleaseNotes: View {
   let text: String
   let format: String
 
@@ -509,7 +526,7 @@ private struct ReleaseNotes: View {
     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       Text("No release notes.").foregroundStyle(.secondary)
     } else if format == "html" {
-      Text(html)
+      Text(Self.plainText(html: text)).textSelection(.enabled)
     } else if format == "markdown" {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
@@ -569,18 +586,33 @@ private struct ReleaseNotes: View {
       ?? AttributedString(text)
   }
 
-  private var html: AttributedString {
-    guard let data = text.data(using: .utf8),
-          let string = try? NSAttributedString(
-            data: data,
-            options: [
-              .documentType: NSAttributedString.DocumentType.html,
-              .characterEncoding: String.Encoding.utf8.rawValue,
-            ],
-            documentAttributes: nil
-          )
-    else { return AttributedString(text) }
-    return AttributedString(string.string)
+  // Not NSAttributedString's HTML importer: it runs WebKit in a nested run loop, which isn't safe in body
+  static func plainText(html: String) -> String {
+    var text = html
+    for (pattern, replacement) in [
+      (#"<!--[\s\S]*?-->|<(head|style|script)\b[\s\S]*?</\1\s*>"#, ""),
+      (#"\s+"#, " "),
+      (#" ?<br\b[^>]*> ?"#, "\n"),
+      (#" ?<li\b[^>]*> ?"#, "\n• "),
+      (#" ?</li\s*> ?"#, ""),
+      (#" ?</?(p|div|h[1-6]|ul|ol|table|tr|blockquote|pre)\b[^>]*> ?"#, "\n\n"),
+      (#"<[^>]+>"#, ""),
+      (#"\n\s*\n"#, "\n\n"),
+      (#"\n\n(?=• )"#, "\n"),
+      (#"•\s+"#, "• "),
+    ] {
+      text = text.replacingOccurrences(of: pattern, with: replacement, options: [.regularExpression, .caseInsensitive])
+    }
+    text = text.replacing(#/&#(?:x([0-9a-fA-F]+)|([0-9]+));/#) { match in
+      let code = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
+      return code.flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match.0)
+    }
+    for (entity, character) in [
+      ("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&"),
+    ] {
+      text = text.replacingOccurrences(of: entity, with: character)
+    }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }
 
@@ -663,6 +695,11 @@ private struct UpdateButtons: View {
           Button("Remind Me Later", action: later)
             .buttonStyle(.glass)
             .keyboardShortcut(.cancelAction)
+        }
+        if let retry = model.onRetryQuit {
+          Button("Quit and Relaunch", action: retry)
+            .buttonStyle(.glassProminent)
+            .keyboardShortcut(.defaultAction)
         }
         if let install = model.onInstall {
           Button(
