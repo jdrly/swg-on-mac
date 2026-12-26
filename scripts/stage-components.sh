@@ -97,9 +97,12 @@ validate() { # <dir>
     [ -f "$root/$f" ] && [ -s "$root/$f" ] || die "missing or empty $f"
   done
   cmp -s "$lock" "$root/VERSION" || die "VERSION is not a copy of prebuilt.lock"
-  # d9mt's bridge and Mullion's have different interfaces, so neither may stand in for the other
-  [ ! "$root/d9mt/aarch64-unix/d9mtmetal.so" -ef "$root/mullion/aarch64-unix/winemetal.so" ] ||
-    die "d9mt and Mullion share a bridge"
+  # d9mt's bridge and Mullion's have different interfaces, so neither may stand in for the other,
+  # as a link or as a copy
+  for f in unix/%.so windows/%.dll; do
+    ! cmp -s "$root/d9mt/aarch64-${f/\%/d9mtmetal}" "$root/mullion/aarch64-${f/\%/winemetal}" ||
+      die "d9mt and Mullion share a bridge"
+  done
   [ ! -e "$root/d9mt/aarch64-unix/winemetal.so" ] || die "d9mt has an obsolete winemetal.so bridge"
 }
 
@@ -151,7 +154,7 @@ case "$mode" in
     ;;
 esac
 if [ "$mode" != --mach9 ]; then
-  cp "$lock" "$tmp/VERSION"
+  cp -f "$lock" "$tmp/VERSION"
   validate "$tmp"
 fi
 case "$mode" in full|--mach9) unpack_pin mach9 "$tmp" wine/wine.app ;; esac
