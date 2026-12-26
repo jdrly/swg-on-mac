@@ -7,18 +7,16 @@
 #   swg.sh setup-engine
 #   swg.sh assemble-gamemode
 #   swg.sh app-set <activeServerId|checkForUpdates> <value>
-#   swg.sh server-list [--details]
+#   swg.sh server-list
 #   swg.sh server-create --name <name> --source <installer|linked> [options...]
-#   swg.sh server-inspect <id> [--json]
+#   swg.sh server-inspect <id>
 #   swg.sh server-update <id> [options...]
 #   swg.sh server-set <id> <key> <value>
 #   swg.sh server-remove <id> [--delete-game|--keep-game]
-#   swg.sh prepare-prefix <id>
 #   swg.sh reset-prefix <id> [--confirm] [--preserve-drive-c]
-#   swg.sh ensure-d3dx9 <id>
 #   swg.sh scan-executables <id>
 #   swg.sh run-installer (--installer <exe> --name <name> [--driver <d>] | --id <id> --installer <exe>)
-#   swg.sh link-folder --path <abs-dir> [--name <name>] [--driver <d>] [--launcher <rel>] [--direct-client <rel>] [--no-prefix]
+#   swg.sh link-folder --path <abs-dir> [--name <name>] [--driver <d>] [--launcher <rel>] [--direct-client <rel>]
 #   swg.sh launch <id> [--direct]
 #
 # Environment:
@@ -28,7 +26,7 @@
 #   SWG_ON_MAC_ENGINE_ID=<id>        sandbox-only engine ID override for testing
 #   SWG_ON_MAC_ENGINE_ARCH=<arch>    sandbox-only engine arch override for testing
 #   SWG_ON_MAC_LSREGISTER=<cmd>      sandbox-only stand-in for lsregister (a sandbox runs none otherwise)
-#   SWG_LOCK_TIMEOUT=<secs>          lock acquisition timeout in seconds (default 10)
+#   SWG_LOCK_TIMEOUT=<secs>          lock acquisition timeout in seconds (default 10, for the Wine engine 3600)
 #
 # App progress protocol lines start with "@":
 #   @phase <n>, @step <text>, @progress <label> <bytes> <total>, @warn <text>, @error <text>, @done <text>
@@ -107,7 +105,6 @@ if [ -n "$ROOT" ]; then
   fi
   H="$ROOT/home"
   USER_TMP="$ROOT/usertmp/"
-  USER_CACHE="$ROOT/usercache/"
   # Sandbox-only engine / D3DX test overrides
   [ -z "${SWG_ON_MAC_ENGINE_ID:-}" ] || ENGINE_ID="$SWG_ON_MAC_ENGINE_ID"
   [ -z "${SWG_ON_MAC_ENGINE_ARCH:-}" ] || ENGINE_ARCH="$SWG_ON_MAC_ENGINE_ARCH"
@@ -115,17 +112,16 @@ if [ -n "$ROOT" ]; then
 else
   H="$HOME"
   USER_TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || printf '%s/' "${TMPDIR:-/tmp}")"
-  USER_CACHE="$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null || printf '%s/' "${TMPDIR:-/tmp}")"
 fi
 
 case "$USER_TMP" in */) ;; *) USER_TMP="$USER_TMP/" ;; esac
-case "$USER_CACHE" in */) ;; *) USER_CACHE="$USER_CACHE/" ;; esac
 
 SWG_APP_SUPPORT="$H/Library/Application Support/SWG on Mac"
 SWG_CACHES="$H/Library/Caches/SWG on Mac"
 SWG_LOGS="$H/Library/Logs/SWG on Mac"
 APP_JSON="$SWG_APP_SUPPORT/app.json"
 APP_LOCK="$SWG_APP_SUPPORT/.app.lock"
+ENGINE_LOCK="$SWG_APP_SUPPORT/.engine.lock"
 ENGINES_DIR="$SWG_APP_SUPPORT/engines"
 ENGINE_DIR="$ENGINES_DIR/$ENGINE_ID"
 GAMEMODE_DIR="$SWG_APP_SUPPORT/gamemode/$ENGINE_ID"
@@ -181,13 +177,7 @@ run() {
 }
 
 # Portable file helpers (macOS BSD + Linux GNU)
-sha256_file() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
-  else
-    sha256sum "$1" 2>/dev/null | cut -d' ' -f1
-  fi
-}
+sha256_file() { sha256_list "$1" 2>/dev/null | cut -d' ' -f1; }
 
 # "<SHA-256>  <path>" per file; fails if one can't be read
 sha256_list() {
@@ -235,7 +225,7 @@ on_exit() {
 }
 
 release_locks() {
-  local line lockdir owner
+  local lockdir owner
   [ -n "$ACTIVE_LOCKS" ] || return 0
   printf '%s\n' "$ACTIVE_LOCKS" | while IFS= read -r lockdir; do
     [ -n "$lockdir" ] || continue
@@ -249,9 +239,15 @@ release_locks() {
 
 trap 'on_exit' EXIT
 
+# Fails if the lock is still there. The mutex is a link that names its owner's PID, so one that a
+# killed process left behind can be told apart and removed.
 reclaim_stale_lock() {
-  local lockdir=$1 expected_pid=$2 mutex="$1.reclaim" cur_pid
-  mkdir "$mutex" 2>/dev/null || return 0
+  local lockdir=$1 expected_pid=$2 mutex="$1.reclaiming" cur_pid owner
+  if ! ln -sn "$$" "$mutex" 2>/dev/null; then
+    owner="$(readlink "$mutex" 2>/dev/null || true)"
+    [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null || rm -f "$mutex" 2>/dev/null || true
+    return 1
+  fi
   cur_pid=""
   if [ -f "$lockdir/pid" ]; then
     cur_pid="$(tr -cd '0-9' <"$lockdir/pid" 2>/dev/null || true)"
@@ -265,15 +261,19 @@ reclaim_stale_lock() {
     rm -rf "$lockdir" 2>/dev/null || true
     log "reclaimed stale lock $lockdir (dead pid $expected_pid)"
   fi
-  rmdir "$mutex" 2>/dev/null || true
+  rm -f "$mutex" 2>/dev/null || true
+  [ ! -d "$lockdir" ]
 }
 
+# lock_acquire <lock dir> [default timeout in seconds]. A dry run changes nothing, so it takes none.
 lock_acquire() {
-  local lockdir=$1 timeout="${SWG_LOCK_TIMEOUT:-10}" max_ticks ticks=0 empty_ticks=0 pid
+  local lockdir=$1 timeout="${SWG_LOCK_TIMEOUT:-${2:-10}}" max_ticks ticks=0 empty_ticks=0 pid
+  [ -z "$DRY" ] || return 0
   case "$timeout" in ''|*[!0-9]*) timeout=10 ;; esac
-  max_ticks=$((timeout * 10))
+  max_ticks=$((10#$timeout * 10))
   [ "$max_ticks" -ge 1 ] || max_ticks=1
-  mkdir -p "${lockdir%/*}"
+  # Not the lock's own folder: that would bring back a server that was just removed
+  mkdir -p "$SWG_APP_SUPPORT"
 
   while :; do
     if mkdir "$lockdir" 2>/dev/null; then
@@ -283,6 +283,7 @@ $ACTIVE_LOCKS"
       return 0
     fi
 
+    [ -d "${lockdir%/*}" ] || die "${lockdir%/*} no longer exists."
     pid=""
     if [ -f "$lockdir/pid" ]; then
       pid="$(tr -cd '0-9' <"$lockdir/pid" 2>/dev/null || true)"
@@ -290,15 +291,13 @@ $ACTIVE_LOCKS"
     if [ -n "$pid" ]; then
       empty_ticks=0
       if ! kill -0 "$pid" 2>/dev/null; then
-        reclaim_stale_lock "$lockdir" "$pid"
-        continue
+        ! reclaim_stale_lock "$lockdir" "$pid" || continue
       fi
     else
       empty_ticks=$((empty_ticks + 1))
       if [ "$empty_ticks" -ge 5 ]; then
-        reclaim_stale_lock "$lockdir" "empty"
         empty_ticks=0
-        continue
+        ! reclaim_stale_lock "$lockdir" "empty" || continue
       fi
     fi
 
@@ -326,55 +325,38 @@ EOF
   ACTIVE_LOCKS="$rest"
 }
 
-# --- JSON helper layer (ADR 0004: plutil on macOS, jq/python3 on Linux, JSON null forbidden)
+# --- JSON helper layer (ADR 0004: plutil on macOS, jq on Linux, JSON null forbidden)
 JSON_TOOL=""
 if command -v plutil >/dev/null 2>&1; then
   JSON_TOOL="plutil"
 elif command -v jq >/dev/null 2>&1; then
   JSON_TOOL="jq"
-elif command -v python3 >/dev/null 2>&1; then
-  JSON_TOOL="python3"
 else
-  die "No JSON tool available (need plutil on macOS, or jq/python3 on Linux)."
+  die "No JSON tool available (need plutil on macOS, or jq on Linux)."
 fi
 
-_json_validate_python3() {
-  python3 - "$1" <<'PY'
-import json, sys
-def no_null(v):
-    if v is None:
-        return False
-    if isinstance(v, dict):
-        return all(no_null(x) for x in v.values())
-    if isinstance(v, list):
-        return all(no_null(x) for x in v)
-    return True
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-sys.exit(0 if isinstance(data, dict) and no_null(data) else 1)
-PY
+# json_is_object_text <file>: it starts as a JSON object. plutil also reads XML, binary and
+# { key = value; } property lists, and arrays.
+json_is_object_text() {
+  tr '\n\r\t' '   ' <"$1" | LC_ALL=C grep -qE '^ *[{] *("([^"\\]|\\.)*" *:|[}])'
 }
 
 JSON_VALIDATE_ERR=""
 json_validate() {
-  local f=$1 err="" rc=0
+  local f=$1 err="" rc=0 fmt
   JSON_VALIDATE_ERR=""
   [ -f "$f" ] && [ -r "$f" ] || { JSON_VALIDATE_ERR="file missing or unreadable"; return 1; }
   case "$JSON_TOOL" in
     plutil)
-      # plutil -convert json validates JSON syntax (matching swtor-on-mac); converting to xml1 rejects JSON null
-      err="$(plutil -convert json -o /dev/null "$f" 2>&1)" || rc=$?
-      if [ "$rc" -ne 0 ]; then
-        JSON_VALIDATE_ERR="plutil -convert json (exit $rc): ${err:-failed}"
-        return 1
-      fi
-      rc=0
-      err="$(plutil -convert xml1 -o - "$f" 2>&1)" || rc=$?
-      if [ "$rc" -ne 0 ]; then
-        JSON_VALIDATE_ERR="plutil -convert xml1 (exit $rc): ${err:-failed}"
-        return 1
-      fi
-      return 0
+      json_is_object_text "$f" || { JSON_VALIDATE_ERR="not a JSON object"; return 1; }
+      # json checks the syntax (matching swtor-on-mac), xml1 rejects JSON null
+      for fmt in json xml1; do
+        err="$(plutil -convert "$fmt" -o /dev/null "$f" 2>&1)" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+          JSON_VALIDATE_ERR="plutil -convert $fmt (exit $rc): ${err:-failed}"
+          return 1
+        fi
+      done
       ;;
     jq)
       err="$(jq -e 'type == "object" and isempty(.. | select(. == null))' "$f" 2>&1)" || rc=$?
@@ -382,156 +364,112 @@ json_validate() {
         JSON_VALIDATE_ERR="jq (exit $rc): ${err:-invalid JSON or contains null}"
         return 1
       fi
-      return 0
-      ;;
-    python3)
-      err="$(_json_validate_python3 "$f" 2>&1)" || rc=$?
-      if [ "$rc" -ne 0 ]; then
-        JSON_VALIDATE_ERR="python3 (exit $rc): ${err:-invalid JSON or contains null}"
-        return 1
-      fi
-      return 0
       ;;
   esac
 }
+
+# json_jq <file> <keypath> <filter>: the filter applied to the value at the keypath; fails if missing
+json_jq() {
+  jq -r --arg kp "$2" '
+    reduce ($kp | split("."))[] as $k (.; if type == "object" and has($k) then .[$k] else error("missing") end) |
+    '"$3" "$1" 2>/dev/null
+}
+
+json_plutil_type() { plutil -type "$2" "$1" 2>/dev/null || true; }
 
 json_has() {
-  local f=$1 kp=$2
   case "$JSON_TOOL" in
-    plutil)
-      plutil -type "$kp" "$f" >/dev/null 2>&1
-      ;;
-    jq)
-      jq -e --arg kp "$kp" '
-        ($kp | split(".")) as $p |
-        try (reduce $p[] as $k (.; if type == "object" and has($k) then .[$k] else error("missing") end) | true)
-        catch false
-      ' "$f" >/dev/null 2>&1
-      ;;
-    python3)
-      python3 - "$f" "$kp" <<'PY' >/dev/null 2>&1
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    cur = json.load(fh)
-for k in sys.argv[2].split("."):
-    if isinstance(cur, dict) and k in cur:
-        cur = cur[k]
-    else:
-        sys.exit(1)
-sys.exit(0)
-PY
-      ;;
+    plutil) [ -n "$(json_plutil_type "$1" "$2")" ] ;;
+    jq) json_jq "$1" "$2" 'true' >/dev/null ;;
   esac
 }
 
+# The string, number or boolean at a keypath; fails for anything else
 json_get() {
-  local f=$1 kp=$2
   case "$JSON_TOOL" in
     plutil)
-      plutil -extract "$kp" raw -o - "$f" 2>/dev/null
+      # Without this check plutil prints the number of items of an array or object
+      case "$(json_plutil_type "$1" "$2")" in
+        string|bool|integer|float) plutil -extract "$2" raw -o - "$1" 2>/dev/null ;;
+        *) return 1 ;;
+      esac
       ;;
-    jq)
-      jq -r --arg kp "$kp" '
-        ($kp | split(".")) as $p |
-        reduce $p[] as $k (.; if type == "object" and has($k) then .[$k] else error("missing") end) |
-        if type == "string" or type == "number" or type == "boolean" then tostring
-        else error("not scalar") end
-      ' "$f" 2>/dev/null
-      ;;
-    python3)
-      python3 - "$f" "$kp" <<'PY' 2>/dev/null
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    cur = json.load(fh)
-for k in sys.argv[2].split("."):
-    if isinstance(cur, dict) and k in cur:
-        cur = cur[k]
-    else:
-        sys.exit(1)
-if isinstance(cur, bool):
-    print("true" if cur else "false")
-elif isinstance(cur, (str, int, float)):
-    print(cur)
-else:
-    sys.exit(1)
-PY
-      ;;
+    jq) json_jq "$1" "$2" 'if type == "string" or type == "number" or type == "boolean" then tostring else error("not scalar") end' ;;
   esac
 }
 
+# The default is only for a missing value: an array or object there gives "", which validation rejects
 json_get_or() {
-  local f=$1 kp=$2 def=$3 val
-  if val="$(json_get "$f" "$kp")"; then
+  local val
+  if val="$(json_get "$1" "$2")"; then
     printf '%s\n' "$val"
-  else
-    printf '%s\n' "$def"
+  elif ! json_has "$1" "$2"; then
+    printf '%s\n' "$3"
   fi
 }
 
 json_array_len() {
-  local f=$1 kp=$2
   case "$JSON_TOOL" in
     plutil)
-      [ "$(plutil -type "$kp" "$f" 2>/dev/null || true)" = "array" ] || return 1
-      plutil -extract "$kp" raw -o - "$f" 2>/dev/null
+      [ "$(json_plutil_type "$1" "$2")" = "array" ] || return 1
+      plutil -extract "$2" raw -o - "$1" 2>/dev/null
       ;;
-    jq)
-      jq -r --arg kp "$kp" '
-        ($kp | split(".")) as $p |
-        reduce $p[] as $k (.; if type == "object" and has($k) then .[$k] else error("missing") end) |
-        if type == "array" then length else error("not array") end
-      ' "$f" 2>/dev/null
-      ;;
-    python3)
-      python3 - "$f" "$kp" <<'PY' 2>/dev/null
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    cur = json.load(fh)
-for k in sys.argv[2].split("."):
-    if isinstance(cur, dict) and k in cur:
-        cur = cur[k]
-    else:
-        sys.exit(1)
-if isinstance(cur, list):
-    print(len(cur))
-else:
-    sys.exit(1)
-PY
-      ;;
+    jq) json_jq "$1" "$2" 'if type == "array" then length else error("not array") end' ;;
   esac
 }
 
+# json_array_item <file> <keypath> <index>: fails unless the item is a string
 json_array_item() {
-  local f=$1 kp=$2 idx=$3
   case "$JSON_TOOL" in
     plutil)
-      plutil -extract "$kp.$idx" raw -o - "$f" 2>/dev/null
+      [ "$(json_plutil_type "$1" "$2.$3")" = "string" ] || return 1
+      plutil -extract "$2.$3" raw -o - "$1" 2>/dev/null
       ;;
-    jq)
-      jq -r --arg kp "$kp" --argjson idx "$idx" '
-        ($kp | split(".")) as $p |
-        reduce $p[] as $k (.; if type == "object" and has($k) then .[$k] else error("missing") end) |
-        if type == "array" and $idx >= 0 and $idx < length then .[$idx] | tostring else error("bad idx") end
-      ' "$f" 2>/dev/null
-      ;;
-    python3)
-      python3 - "$f" "$kp" "$idx" <<'PY' 2>/dev/null
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    cur = json.load(fh)
-for k in sys.argv[2].split("."):
-    if isinstance(cur, dict) and k in cur:
-        cur = cur[k]
-    else:
-        sys.exit(1)
-i = int(sys.argv[3])
-if isinstance(cur, list) and 0 <= i < len(cur):
-    print(cur[i])
-else:
-    sys.exit(1)
-PY
-      ;;
+    jq) json_jq "$1" "$2" ".[$3] | if type == \"string\" then . else error(\"not string\") end" ;;
   esac
+}
+
+# json_load_strings <file> <keypath>: read an optional array of strings into JSON_STRINGS
+JSON_STRINGS=()
+json_load_strings() {
+  local f=$1 kp=$2 n i=0 item
+  JSON_STRINGS=()
+  json_has "$f" "$kp" || return 0
+  n="$(json_array_len "$f" "$kp")" || die "Invalid $kp in $f."
+  while [ "$i" -lt "$n" ]; do
+    item="$(json_array_item "$f" "$kp" "$i")" || die "Invalid $kp in $f."
+    JSON_STRINGS[${#JSON_STRINGS[@]}]="$item"
+    i=$((i + 1))
+  done
+}
+
+# Atomically replace <file> with the JSON object on stdin, once it validates
+put_atomic_json() {
+  local dst=$1 tmp="$1.new.$$" err_line snippet
+  if [ -n "$DRY" ]; then
+    cat >/dev/null
+    echo "[dry-run] write $dst"
+    return 0
+  fi
+  mkdir -p "${dst%/*}"
+  cat >"$tmp"
+  if ! json_validate "$tmp"; then
+    err_line="$(printf '%s' "${JSON_VALIDATE_ERR:-unknown}" | tr '\n' ' ')"
+    snippet="$(tr '\n' ' ' <"$tmp" 2>/dev/null | cut -c1-240 || true)"
+    rm -f "$tmp"
+    die "Internal error: generated invalid $dst ($err_line; head: $snippet)."
+  fi
+  chmod 644 "$tmp" && mv -f "$tmp" "$dst"
+}
+
+check_schema_version() {
+  local f=$1 sv
+  sv="$(json_get "$f" schemaVersion || true)"
+  valid_nonneg_int "$sv" || die "Invalid schemaVersion in $f."
+  if [ "$sv" -gt "$SCHEMA_VERSION" ]; then
+    die "Unsupported schemaVersion $sv in $f (this version supports schemaVersion $SCHEMA_VERSION)."
+  fi
+  [ "$sv" -eq "$SCHEMA_VERSION" ] || die "Invalid schemaVersion $sv in $f."
 }
 
 # Pure awk JSON string escaper via ENVIRON (preserves backslashes, escapes all chars < 0x20)
@@ -589,8 +527,7 @@ mullion_supported() {
   IFS=. read -r maj min _ <<EOF
 $v
 EOF
-  case "${maj:-}" in ''|*[!0-9]*) maj=0 ;; esac
-  case "${min:-}" in ''|*[!0-9]*) min=0 ;; esac
+  maj=${maj:-0}; min=${min:-0}
   [ "$maj" -gt 26 ] || { [ "$maj" -eq 26 ] && [ "$min" -ge 4 ]; }
 }
 
@@ -601,10 +538,7 @@ require_mullion_supported() {
 }
 
 rosetta_ok() {
-  if [ -n "$ROOT" ]; then
-    [ -z "${SWG_TEST_NO_ROSETTA:-}" ] && return 0
-    return 1
-  fi
+  [ -z "$ROOT" ] || return 0
   [ "$(uname -s)" = "Darwin" ] || return 1
   /usr/bin/arch -x86_64 /usr/bin/true >/dev/null 2>&1
 }
@@ -637,9 +571,10 @@ valid_hud_position() {
   esac
 }
 
+# No leading zeros: JSON has none
 valid_nonneg_int() {
   case "$1" in
-    ""|*[!0-9]*) return 1 ;;
+    ""|*[!0-9]*|0?*) return 1 ;;
     *) return 0 ;;
   esac
 }
@@ -647,7 +582,7 @@ valid_nonneg_int() {
 valid_mouse_speed() {
   SWG_MOUSE_SPEED="$1" LC_ALL=C awk 'BEGIN {
     s = ENVIRON["SWG_MOUSE_SPEED"]
-    if (s !~ /^[0-9]+(\.[0-9]+)?$/) exit 1
+    if (s !~ /^(0|[1-9][0-9]*)(\.[0-9]+)?$/) exit 1
     exit !(s + 0 >= 0.1 && s + 0 <= 10.0)
   }'
 }
@@ -685,7 +620,7 @@ valid_entry_path() {
 # lowercase ASCII [a-z0-9] runs joined by '-', fallback "server", truncated to <= 60 chars
 slugify_name() {
   local s
-  s="$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//')"
+  s="$(printf '%s' "$1" | LC_ALL=C tr 'A-Z\n' 'a-z-' | LC_ALL=C sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//')"
   if [ "${#s}" -gt 60 ]; then
     s="$(printf '%s' "$s" | cut -c1-60 | sed 's/-$//')"
   fi
@@ -693,13 +628,18 @@ slugify_name() {
   printf '%s\n' "$s"
 }
 
-# Atomically reserve a unique server slug directory under $SERVERS_DIR (ADR 0004)
+# Atomically reserve a unique server slug directory under $SERVERS_DIR (ADR 0004). Fails if one can't
+# be created there. A dry run only finds the free slug.
 reserve_server_slug() {
   local base candidate n=2
   base="$(slugify_name "$1")"
-  mkdir -p "$SERVERS_DIR"
+  [ -n "$DRY" ] || mkdir -p "$SERVERS_DIR" 2>/dev/null || return 1
   candidate="$base"
-  while ! mkdir "$SERVERS_DIR/$candidate" 2>/dev/null; do
+  while [ -n "$DRY" ] || ! mkdir "$SERVERS_DIR/$candidate" 2>/dev/null; do
+    if [ ! -e "$SERVERS_DIR/$candidate" ] && [ ! -L "$SERVERS_DIR/$candidate" ]; then
+      [ -n "$DRY" ] && break
+      return 1
+    fi
     candidate="${base}-${n}"
     if [ "${#candidate}" -gt 64 ]; then
       local trim=$((64 - ${#n} - 1))
@@ -769,40 +709,23 @@ gamemode_ready() {
 APP_ACTIVE_SERVER=""
 APP_CHECK_UPDATES="true"
 
-default_check_updates() {
-  if [ "$CHANNEL" = "dev" ]; then echo "false"; else echo "true"; fi
-}
-
 load_app_json() {
   APP_ACTIVE_SERVER=""
-  APP_CHECK_UPDATES="$(default_check_updates)"
+  APP_CHECK_UPDATES="$([ "$CHANNEL" = "dev" ] && echo false || echo true)"
   [ -f "$APP_JSON" ] || return 0
 
   json_validate "$APP_JSON" || die "Invalid or unreadable metadata file: $APP_JSON"
-  local sv
-  sv="$(json_get "$APP_JSON" schemaVersion 2>/dev/null || true)"
-  valid_nonneg_int "$sv" || die "Invalid schemaVersion in $APP_JSON."
-  if [ "$sv" -gt "$SCHEMA_VERSION" ]; then
-    die "Unsupported schemaVersion $sv in $APP_JSON (this version supports schemaVersion $SCHEMA_VERSION)."
-  fi
-  [ "$sv" -eq "$SCHEMA_VERSION" ] || die "Invalid schemaVersion $sv in $APP_JSON."
+  check_schema_version "$APP_JSON"
 
   if json_has "$APP_JSON" activeServerId; then
-    APP_ACTIVE_SERVER="$(json_get "$APP_JSON" activeServerId)"
+    APP_ACTIVE_SERVER="$(json_get "$APP_JSON" activeServerId || true)"
+    valid_id "$APP_ACTIVE_SERVER" || die "Invalid activeServerId in $APP_JSON."
   fi
-  if json_has "$APP_JSON" checkForUpdates; then
-    APP_CHECK_UPDATES="$(json_get "$APP_JSON" checkForUpdates)"
-    valid_bool "$APP_CHECK_UPDATES" || die "Invalid checkForUpdates in $APP_JSON."
-  fi
+  APP_CHECK_UPDATES="$(json_get_or "$APP_JSON" checkForUpdates "$APP_CHECK_UPDATES")"
+  valid_bool "$APP_CHECK_UPDATES" || die "Invalid checkForUpdates in $APP_JSON."
 }
 
 write_app_json() {
-  local tmp="$APP_JSON.new.$$" err_line="" snippet=""
-  if [ -n "$DRY" ]; then
-    echo "[dry-run] write $APP_JSON"
-    return 0
-  fi
-  mkdir -p "$SWG_APP_SUPPORT"
   {
     printf '{\n'
     printf '  "schemaVersion": %s,\n' "$SCHEMA_VERSION"
@@ -811,51 +734,10 @@ write_app_json() {
     fi
     printf '  "checkForUpdates": %s\n' "$APP_CHECK_UPDATES"
     printf '}\n'
-  } >"$tmp"
-  if ! json_validate "$tmp"; then
-    err_line="$(printf '%s' "${JSON_VALIDATE_ERR:-unknown}" | tr '\n' ' ')"
-    snippet="$(tr '\n' ' ' <"$tmp" 2>/dev/null | cut -c1-240 || true)"
-    rm -f "$tmp"
-    die "Internal error: generated invalid $APP_JSON ($err_line; head: $snippet)."
-  fi
-  chmod 644 "$tmp" && mv -f "$tmp" "$APP_JSON"
+  } | put_atomic_json "$APP_JSON"
 }
 
 # --- instance.json state (single writer, locked, atomic, ADR 0004 schema)
-INST_ID=""
-INST_NAME=""
-INST_SOURCE=""
-INST_GAME_PATH=""
-INST_LAUNCHER_EXE=""
-INST_LAUNCHER_CWD=""
-INST_LAUNCHER_ARGS=()
-INST_HAS_DIRECT="false"
-INST_DIRECT_EXE=""
-INST_DIRECT_ENABLED="false"
-INST_DIRECT_ARGS=()
-INST_DRIVER="d9mt"
-INST_RETINA="true"
-INST_VSYNC="true"
-INST_FPS_LIMIT="0"
-INST_D9MT_VRAM="auto"
-INST_MULLION_FORCE_SDR="true"
-INST_GAME_MODE="true"
-INST_NATIVE_FS="false"
-INST_METAL_HUD="false"
-INST_METAL_HUD_POS="topcenter"
-INST_PHYS_KEYS="false"
-INST_RAW_MOUSE="true"
-INST_MOUSE_SPEED="1.0"
-INST_DEBUG_LOG="false"
-INST_PREFIX_MODE="isolated"
-INST_PREFIX_ENGINE_ID=""
-INST_PREFIX_ENGINE_ARCH=""
-INST_PREFIX_D3DX="false"
-INST_PREFIX_DRIVER_APPLIED=""
-INST_PREFIX_UPDATED_AT=""
-INST_CREATED_AT=""
-INST_LAST_PLAYED_AT=""
-
 reset_instance_vars() {
   INST_ID=""
   INST_NAME=""
@@ -891,6 +773,7 @@ reset_instance_vars() {
   INST_CREATED_AT=""
   INST_LAST_PLAYED_AT=""
 }
+reset_instance_vars
 
 server_dir() { echo "$SERVERS_DIR/$1"; }
 server_json() { echo "$SERVERS_DIR/$1/instance.json"; }
@@ -909,25 +792,20 @@ resolved_game_path() {
 }
 
 load_instance() {
-  local id=$1 f sv n i
+  local id=$1 f
   valid_id "$id" || die "Invalid server instance id: $id"
   f="$(server_json "$id")"
   [ -f "$f" ] || die "Server instance not found: $id"
   json_validate "$f" || die "Invalid or unreadable instance metadata: $f"
 
-  sv="$(json_get "$f" schemaVersion 2>/dev/null || true)"
-  valid_nonneg_int "$sv" || die "Invalid schemaVersion in $f."
-  if [ "$sv" -gt "$SCHEMA_VERSION" ]; then
-    die "Unsupported schemaVersion $sv in $f (this version supports schemaVersion $SCHEMA_VERSION)."
-  fi
-  [ "$sv" -eq "$SCHEMA_VERSION" ] || die "Invalid schemaVersion $sv in $f."
+  check_schema_version "$f"
 
   reset_instance_vars
-  INST_ID="$(json_get "$f" id 2>/dev/null || true)"
+  INST_ID="$(json_get "$f" id || true)"
   [ "$INST_ID" = "$id" ] || die "Instance id mismatch in $f (expected $id, got ${INST_ID:-<missing>})."
-  INST_NAME="$(json_get "$f" displayName 2>/dev/null || true)"
+  INST_NAME="$(json_get "$f" displayName || true)"
   [ -n "$INST_NAME" ] || die "Missing displayName in $f."
-  INST_SOURCE="$(json_get "$f" source 2>/dev/null || true)"
+  INST_SOURCE="$(json_get "$f" source || true)"
   valid_source "$INST_SOURCE" || die "Invalid source in $f: ${INST_SOURCE:-<missing>}."
 
   if [ "$INST_SOURCE" = "installer" ]; then
@@ -937,7 +815,7 @@ load_instance() {
     INST_GAME_PATH=""
   else
     json_has "$f" gamePath || die "Invalid $f: gamePath is required when source is \"linked\"."
-    INST_GAME_PATH="$(json_get "$f" gamePath)"
+    INST_GAME_PATH="$(json_get "$f" gamePath || true)"
     case "$INST_GAME_PATH" in
       /*) ;;
       *) die "Invalid $f: gamePath must be an absolute POSIX path." ;;
@@ -945,35 +823,27 @@ load_instance() {
   fi
 
   if json_has "$f" launcher.executable; then
-    INST_LAUNCHER_EXE="$(json_get "$f" launcher.executable)"
+    INST_LAUNCHER_EXE="$(json_get "$f" launcher.executable || true)"
     valid_entry_path "$INST_LAUNCHER_EXE" || die "Invalid launcher.executable in $f: $INST_LAUNCHER_EXE"
   fi
   if json_has "$f" launcher.workingDirectory; then
-    INST_LAUNCHER_CWD="$(json_get "$f" launcher.workingDirectory)"
+    INST_LAUNCHER_CWD="$(json_get "$f" launcher.workingDirectory || true)"
     valid_entry_path "$INST_LAUNCHER_CWD" || die "Invalid launcher.workingDirectory in $f: $INST_LAUNCHER_CWD"
   fi
-  n="$(json_array_len "$f" launcher.arguments 2>/dev/null || echo 0)"
-  i=0
-  while [ "$i" -lt "$n" ]; do
-    INST_LAUNCHER_ARGS[${#INST_LAUNCHER_ARGS[@]}]="$(json_array_item "$f" launcher.arguments "$i")"
-    i=$((i + 1))
-  done
+  json_load_strings "$f" launcher.arguments
+  INST_LAUNCHER_ARGS=(${JSON_STRINGS[@]+"${JSON_STRINGS[@]}"})
 
   if json_has "$f" directClient; then
     INST_HAS_DIRECT="true"
-    INST_DIRECT_EXE="$(json_get "$f" directClient.executable 2>/dev/null || true)"
+    INST_DIRECT_EXE="$(json_get "$f" directClient.executable || true)"
     valid_entry_path "$INST_DIRECT_EXE" || die "Invalid directClient.executable in $f."
     INST_DIRECT_ENABLED="$(json_get_or "$f" directClient.enabled false)"
     valid_bool "$INST_DIRECT_ENABLED" || die "Invalid directClient.enabled in $f."
-    n="$(json_array_len "$f" directClient.arguments 2>/dev/null || echo 0)"
-    i=0
-    while [ "$i" -lt "$n" ]; do
-      INST_DIRECT_ARGS[${#INST_DIRECT_ARGS[@]}]="$(json_array_item "$f" directClient.arguments "$i")"
-      i=$((i + 1))
-    done
+    json_load_strings "$f" directClient.arguments
+    INST_DIRECT_ARGS=(${JSON_STRINGS[@]+"${JSON_STRINGS[@]}"})
   fi
 
-  INST_DRIVER="$(json_get "$f" driver 2>/dev/null || true)"
+  INST_DRIVER="$(json_get "$f" driver || true)"
   valid_driver "$INST_DRIVER" || die "Invalid driver in $f: ${INST_DRIVER:-<missing>}."
 
   INST_RETINA="$(json_get_or "$f" settings.graphics.retinaMode true)"
@@ -1009,35 +879,19 @@ load_instance() {
   INST_PREFIX_ENGINE_ID="$(json_get_or "$f" prefix.engineId "")"
   INST_PREFIX_ENGINE_ARCH="$(json_get_or "$f" prefix.engineArch "")"
   INST_PREFIX_D3DX="$(json_get_or "$f" prefix.d3dxInstalled false)"
+  valid_bool "$INST_PREFIX_D3DX" || die "Invalid prefix.d3dxInstalled in $f."
   INST_PREFIX_DRIVER_APPLIED="$(json_get_or "$f" prefix.driverApplied "")"
   INST_PREFIX_UPDATED_AT="$(json_get_or "$f" prefix.updatedAt "")"
 
-  INST_CREATED_AT="$(json_get "$f" createdAt 2>/dev/null || true)"
+  INST_CREATED_AT="$(json_get "$f" createdAt || true)"
   [ -n "$INST_CREATED_AT" ] || die "Missing createdAt in $f."
   INST_LAST_PLAYED_AT="$(json_get_or "$f" lastPlayedAt "")"
 }
 
 write_instance() {
-  local f tmp largs_json dargs_json err_line="" snippet=""
-  f="$(server_json "$INST_ID")"
-  tmp="$f.new.$$"
-  if [ -n "$DRY" ]; then
-    echo "[dry-run] write $f"
-    return 0
-  fi
-
-  if [ "${#INST_LAUNCHER_ARGS[@]}" -gt 0 ]; then
-    largs_json="$(json_array_format "${INST_LAUNCHER_ARGS[@]}")"
-  else
-    largs_json="[]"
-  fi
-  if [ "${#INST_DIRECT_ARGS[@]}" -gt 0 ]; then
-    dargs_json="$(json_array_format "${INST_DIRECT_ARGS[@]}")"
-  else
-    dargs_json="[]"
-  fi
-
-  mkdir -p "$(server_dir "$INST_ID")"
+  local largs_json dargs_json
+  largs_json="$(json_array_format ${INST_LAUNCHER_ARGS[@]+"${INST_LAUNCHER_ARGS[@]}"})"
+  dargs_json="$(json_array_format ${INST_DIRECT_ARGS[@]+"${INST_DIRECT_ARGS[@]}"})"
   {
     printf '{\n'
     printf '  "schemaVersion": %s,\n' "$SCHEMA_VERSION"
@@ -1116,15 +970,7 @@ write_instance() {
       printf '  "createdAt": %s\n' "$(json_quote "$INST_CREATED_AT")"
     fi
     printf '}\n'
-  } >"$tmp"
-
-  if ! json_validate "$tmp"; then
-    err_line="$(printf '%s' "${JSON_VALIDATE_ERR:-unknown}" | tr '\n' ' ')"
-    snippet="$(tr '\n' ' ' <"$tmp" 2>/dev/null | cut -c1-240 || true)"
-    rm -f "$tmp"
-    die "Internal error: generated invalid $f ($err_line; head: $snippet)."
-  fi
-  chmod 644 "$tmp" && mv -f "$tmp" "$f"
+  } | put_atomic_json "$(server_json "$INST_ID")"
 }
 
 # --- Authoritative prefix/.engine-stamp reader/writer (ADR 0004)
@@ -1195,13 +1041,16 @@ prefix_state_of() {
 }
 
 # --- Per-server runtime generation (servers/<id>/runtime/env and d9mt.conf)
+# env_line <name> <value>: an assignment that gives exactly <value> when wine-wrapper.sh sources it
+env_line() {
+  printf '%s="%s"\n' "$1" "$(printf '%s' "$2" | LC_ALL=C sed 's/[\\"$`]/\\&/g')"
+}
+
 write_server_runtime() {
   local rdir shaders logdir hud_line dbg_line drv_block compatdb dlloverrides mcfg
   rdir="$(server_runtime "$INST_ID")"
   shaders="$(server_shaders "$INST_ID")"
   logdir="$(server_logs "$INST_ID")"
-
-  [ -n "$DRY" ] || mkdir -p "$rdir"
 
   # d9mt.conf (always generated from instance.json so switching back to d9mt is ready)
   {
@@ -1249,52 +1098,50 @@ name=swg-on-mac;exe=*;dxgi=dxmt"
       mcfg="${mcfg};d3d12.preferredMaxFrameRate=$INST_FPS_LIMIT"
     fi
     drv_block="# Mullion (DirectX 12 -> Metal) isolated shader cache and options
-MULLION_SHADER_CACHE_PATH=\"$shaders/mullion\"
-MULLION_CONFIG=\"$mcfg\"
-SWG_MULLION_FORCE_SDR=$([ "$INST_MULLION_FORCE_SDR" = "true" ] && echo 1 || echo 0)"
+$(env_line MULLION_SHADER_CACHE_PATH "$shaders/mullion")
+$(env_line MULLION_CONFIG "$mcfg")"
   else
     compatdb="v=5
 name=swg-on-mac;exe=*;dxgi=wined3d"
     dlloverrides="winemenubuilder.exe=d;d3d9=n,b;d3dx9_31=n,b"
     drv_block="# d9mt (DirectX 9 -> Metal) isolated shader caches and config
-DXVK_CONFIG_FILE=\"$rdir/d9mt.conf\"
-D9MT_AIR_CACHE=\"$shaders/d9mt/air-cache.sqlite3\"
-D9MT_PSO_ARCHIVE_DIR=\"$shaders/d9mt/pso\"
-D9MT_STATE_CACHE=\"$shaders/d9mt/state\"
-D9MT_MEMORY_PROFILE=\"$INST_D9MT_VRAM\""
+$(env_line DXVK_CONFIG_FILE "$rdir/d9mt.conf")
+$(env_line D9MT_AIR_CACHE "$shaders/d9mt/air-cache.sqlite3")
+$(env_line D9MT_PSO_ARCHIVE_DIR "$shaders/d9mt/pso")
+$(env_line D9MT_STATE_CACHE "$shaders/d9mt/state")
+$(env_line D9MT_MEMORY_PROFILE "$INST_D9MT_VRAM")"
   fi
 
   {
     echo "# SWG on Mac $VERSION runtime env for server '$INST_ID' (derived from instance.json)"
-    echo "SWG_ON_MAC_VERSION=\"$VERSION\""
-    echo "SWG_SERVER_ID=\"$INST_ID\""
-    echo "SWG_ENGINE=\"$ENGINE_DIR\""
-    echo "SWG_ENGINE_ID=\"$ENGINE_ID\""
-    echo "SWG_ENGINE_ARCH=\"$ENGINE_ARCH\""
-    echo "SWG_PREFIX=\"$(server_prefix "$INST_ID")\""
-    echo "SWG_DRIVER=\"$INST_DRIVER\""
-    echo "SWG_LOG_DIR=\"$logdir\""
-    echo "SWG_HELPERS_DIR=\"$RES/helpers\""
-    echo "SWG_USER_TMP=\"$USER_TMP\""
+    env_line SWG_ON_MAC_VERSION "$VERSION"
+    env_line SWG_SERVER_ID "$INST_ID"
+    env_line SWG_ENGINE "$ENGINE_DIR"
+    env_line SWG_ENGINE_ID "$ENGINE_ID"
+    env_line SWG_ENGINE_ARCH "$ENGINE_ARCH"
+    env_line SWG_PREFIX "$(server_prefix "$INST_ID")"
+    env_line SWG_DRIVER "$INST_DRIVER"
+    env_line SWG_LOG_DIR "$logdir"
+    env_line SWG_HELPERS_DIR "$RES/helpers"
+    env_line SWG_USER_TMP "$USER_TMP"
     if [ -n "$ROOT" ]; then
-      echo "SWG_ON_MAC_ROOT=\"$ROOT\""
-      echo "SWG_HOME=\"$H\""
+      env_line SWG_ON_MAC_ROOT "$ROOT"
+      env_line SWG_HOME "$H"
     fi
     echo ""
     echo "WINEMSYNC=1"
-    echo "WINEDLLOVERRIDES=\"$dlloverrides\""
+    env_line WINEDLLOVERRIDES "$dlloverrides"
     printf "WINE_COMPATDB='%s'\n" "$compatdb"
     echo ""
     echo "$drv_block"
     echo ""
     echo "SWG_FPS_LIMIT=$INST_FPS_LIMIT"
-    echo "SWG_VSYNC=$([ "$INST_VSYNC" = "true" ] && echo 1 || echo 0)"
     echo "SWG_NATIVE_FULLSCREEN=$([ "$INST_NATIVE_FS" = "true" ] && echo 1 || echo 0)"
     echo "# The bundle also names the game in the Dock and Cmd+Tab, with Game Mode off too"
     echo "SWG_GAME_MODE=$([ "$INST_GAME_MODE" = "true" ] && echo 1 || echo 0)"
-    echo "SWG_GAMEMODE_APP=\"$GAMEMODE_APP\""
-    echo "SWG_GAMEMODE_EXE=\"SWGGame\""
-    echo "SWG_GAMEMODE_ID=\"$GAMEMODE_ID\""
+    env_line SWG_GAMEMODE_APP "$GAMEMODE_APP"
+    env_line SWG_GAMEMODE_EXE "SWGGame"
+    env_line SWG_GAMEMODE_ID "$GAMEMODE_ID"
     echo "$hud_line"
     echo "$dbg_line"
   } | put_atomic "$rdir/env" 644
@@ -1378,7 +1225,7 @@ is_xz_archive() {
 }
 
 fetch_verified() {
-  local url=$1 sha=$2 size=$3 label=$4 fallback_url=${5:-} fname dst tmp try cur_url hdr=()
+  local url=$1 sha=$2 size=$3 label=$4 fallback_url=${5:-} fname dst tmp try rc cur_url hdr=()
   fname="${url##*/}"
   dst="$DOWNLOADS_DIR/$fname"
   if [ -f "$dst" ] && [ "$(sha256_file "$dst")" = "$sha" ]; then
@@ -1410,10 +1257,16 @@ fetch_verified() {
         echo "@progress $label $(file_size "$tmp") $size"
         sleep 1
       done
-      if wait "$pid" && [ -f "$tmp" ] && [ "$(sha256_file "$tmp")" = "$sha" ]; then
-        mv -f "$tmp" "$dst"
-        FETCHED="$dst"
-        return 0
+      rc=0
+      wait "$pid" || rc=$?
+      if [ "$rc" -eq 0 ] || [ "$(file_size "$tmp")" -ge "$size" ]; then
+        if [ "$(sha256_file "$tmp")" = "$sha" ]; then
+          mv -f "$tmp" "$dst"
+          FETCHED="$dst"
+          return 0
+        fi
+        # Complete but wrong: resuming it could never succeed
+        rm -f "$tmp"
       fi
       [ "$try" -eq 3 ] || sleep 2
     done
@@ -1520,13 +1373,12 @@ retire_old_gamemode() {
 # ntdll and winemac. Leaves out files this app doesn't bundle and folders the engine doesn't have.
 engine_overlays() {
   local ed=$1 unix_dir pe64_dir pe32_dir="lib/wine/i386-windows" dxmt_dir="lib/wine/dxgi/dxmt"
-  local bridge64="winemetal64.dll" f mode src dir name
+  local f mode src dir name
   unix_dir="$(engine_unix_libdir "$ENGINE_ARCH")"
   pe64_dir="$(engine_pe64_libdir "$ENGINE_ARCH")"
-  [ -f "$RES/d9mt/$bridge64" ] || bridge64="winemetal.dll"
   {
     echo "755|d9mt/winemetal.so|$unix_dir|winemetal.so"
-    echo "644|d9mt/$bridge64|$pe64_dir|winemetal.dll"
+    echo "644|d9mt/winemetal64.dll|$pe64_dir|winemetal.dll"
     echo "644|d9mt/winemetal32.dll|$pe32_dir|winemetal.dll"
     for f in $MULLION_FILES; do
       case "$f" in *.so) mode=755 ;; *) mode=644 ;; esac
@@ -1574,7 +1426,20 @@ EOF
   printf '%s\n' "$want" | put_atomic "$stamp" 644
 }
 
+# One process at a time changes the engine and the Game Mode bundle, which all servers share. The
+# others wait for it, also through a long download.
+lock_engine() {
+  [ ! -d "$ENGINE_LOCK" ] || step "Waiting for another Wine engine setup to finish"
+  lock_acquire "$ENGINE_LOCK" 3600
+}
+
 ensure_engine() {
+  lock_engine
+  ensure_engine_locked
+  lock_release "$ENGINE_LOCK"
+}
+
+ensure_engine_locked() {
   if engine_ready; then
     say "Wine engine $ENGINE_TITLE ($ENGINE_ID) is ready"
     apply_engine_overlays "$ENGINE_DIR"
@@ -1621,17 +1486,14 @@ ensure_engine() {
 # --- D3DX on-demand download (d3dx9_31.dll, never redistributed)
 fetch_d3dx9_to_cache() {
   local cache=$1 tmp url
-  if [ -n "$DRY" ]; then
-    echo "[dry-run] download d3dx9_31.dll to $cache"
-    return 0
-  fi
   mkdir -p "${cache%/*}"
   tmp="$(mktemp -d "${cache%/*}/download.XXXXXX")"
   for url in "${DXREDIST_URLS[@]}"; do
     say "Downloading d3dx9_31.dll from $url"
-    if curl -fsSL --retry 2 -o "$tmp/redist.exe" "$url" &&
-       tar -xf "$tmp/redist.exe" -C "$tmp" OCT2006_d3dx9_31_x64.cab &&
-       tar -xf "$tmp/OCT2006_d3dx9_31_x64.cab" -C "$tmp" d3dx9_31.dll &&
+    if curl -fsSL --connect-timeout 20 --speed-limit 10240 --speed-time 60 --retry 2 \
+         -o "$tmp/redist.exe" "$url" >>"$LOGFILE" 2>&1 &&
+       tar -xf "$tmp/redist.exe" -C "$tmp" OCT2006_d3dx9_31_x64.cab >>"$LOGFILE" 2>&1 &&
+       tar -xf "$tmp/OCT2006_d3dx9_31_x64.cab" -C "$tmp" d3dx9_31.dll >>"$LOGFILE" 2>&1 &&
        [ "$(sha256_file "$tmp/d3dx9_31.dll")" = "$D3DX9_31_SHA256" ]; then
       mv -f "$tmp/d3dx9_31.dll" "$cache"
       rm -rf "$tmp"
@@ -1663,7 +1525,7 @@ install_d3dx9_in_prefix() {
   set_reg "$prefix" 'Software\\Wine\\DllOverrides' d3dx9_31 native,builtin
 }
 
-# Runs on every prepare-prefix and launch, so a prefix gets an updated app's d3d9.dll
+# Runs on every launch, so a prefix gets an updated app's d3d9.dll
 install_d9mt_in_prefix() {
   local sys32="$1/drive_c/windows/system32" wow64="$1/drive_c/windows/syswow64"
   if [ -d "$sys32" ]; then
@@ -1671,8 +1533,6 @@ install_d9mt_in_prefix() {
   fi
   if [ -d "$wow64" ]; then
     copy_if_changed "$RES/d9mt/d3d9.dll" "$wow64/d3d9.dll"
-  elif [ -d "$sys32" ] && [ ! -f "$RES/d9mt/d3d9-x64.dll" ]; then
-    copy_if_changed "$RES/d9mt/d3d9.dll" "$sys32/d3d9.dll"
   fi
 }
 
@@ -1683,14 +1543,8 @@ copy_if_changed() {
 }
 
 # --- Prefix lifecycle (ADR 0004: no silent deletion, in-place repair, drive_c safety)
-link_game_drive() {
-  local prefix=$1 gpath=$2
-  [ -n "$DRY" ] && { echo "[dry-run] ln -sfn $gpath $prefix/dosdevices/s:"; return 0; }
-  mkdir -p "$prefix/dosdevices"
-  ln -sfn "$gpath" "$prefix/dosdevices/s:"
-}
-
-# Prepare prefix for already-loaded INST_* (caller holds server lock)
+# Prepare prefix for already-loaded INST_* (caller holds server lock). reset-prefix passes "missing":
+# its dry run leaves the old prefix in place.
 prepare_prefix_locked() {
   local prefix gpath state d3dx_done="false"
   prefix="$(server_prefix "$INST_ID")"
@@ -1707,7 +1561,7 @@ prepare_prefix_locked() {
 
   ensure_engine
 
-  state="$(prefix_state_of "$INST_ID")"
+  state="${1:-$(prefix_state_of "$INST_ID")}"
   if [ -d "$prefix" ]; then
     read_prefix_stamp "$prefix" || true
   fi
@@ -1735,7 +1589,8 @@ prepare_prefix_locked() {
       ;;
   esac
 
-  link_game_drive "$prefix" "$gpath"
+  run mkdir -p "$prefix/dosdevices"
+  run ln -sfn "$gpath" "$prefix/dosdevices/s:"
 
   phase 3
   if [ "$INST_DRIVER" = "d9mt" ]; then
@@ -1745,11 +1600,7 @@ prepare_prefix_locked() {
     d3dx_done="true"
   else
     step "Configuring Mullion (DirectX 12)"
-    if [ -n "$STAMP_D3DX_INSTALLED" ]; then
-      d3dx_done="$STAMP_D3DX_INSTALLED"
-    else
-      d3dx_done="false"
-    fi
+    [ "$STAMP_D3DX_INSTALLED" != "true" ] || d3dx_done="true"
   fi
 
   apply_prefix_registry "$prefix"
@@ -1918,12 +1769,12 @@ EOF
   fi
 
   # Phase 2: execute planned moves and immediately persist updated instance.json
-  mkdir -p "$gpath"
+  run mkdir -p "$gpath"
   local i=0
   while [ "$i" -lt "${#plan_src[@]}" ]; do
-    mv "$prefix/drive_c/${plan_src[$i]}" "$gpath/${plan_dst[$i]}" || \
+    run mv "$prefix/drive_c/${plan_src[$i]}" "$gpath/${plan_dst[$i]}" || \
       die "Failed to move drive_c/${plan_src[$i]} to $gpath/${plan_dst[$i]}; prefix was not deleted."
-    say "Preserved drive_c/${plan_src[$i]} into managed game folder (${plan_dst[$i]})"
+    [ -n "$DRY" ] || say "Preserved drive_c/${plan_src[$i]} into managed game folder (${plan_dst[$i]})"
     i=$((i + 1))
   done
 
@@ -1935,7 +1786,6 @@ EOF
   write_instance
 }
 
-# Scan resolved game folder first, then standard drive_c install paths for candidate .exe binaries
 is_excluded_exe() {
   local lower
   lower="$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')"
@@ -2003,6 +1853,28 @@ to_host_path() {
 
 # --- Subcommands
 
+require_server() {
+  valid_id "$1" || die "Invalid server id: $1"
+  [ -f "$(server_json "$1")" ] || die "Server instance not found: $1"
+}
+
+# Lock an existing server and load it into INST_*
+open_server() {
+  require_server "$1"
+  lock_acquire "$(server_lock "$1")"
+  load_instance "$1"
+}
+
+close_server() { lock_release "$(server_lock "$INST_ID")"; }
+
+strip_trailing_slashes() {
+  local p=$1
+  while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do
+    p="${p%/}"
+  done
+  printf '%s\n' "$p"
+}
+
 cmd_status() {
   load_app_json
   local count=0 d
@@ -2037,7 +1909,9 @@ cmd_setup_engine() {
 cmd_assemble_gamemode() {
   init_logfile
   [ -n "$DRY" ] || [ -s "$GAMEMODE_ICON" ] || die "No Game Mode bundle: $GAMEMODE_ICON is missing."
+  lock_engine
   assemble_gamemode
+  lock_release "$ENGINE_LOCK"
   [ -n "$DRY" ] || gamemode_bundle_ok "$GAMEMODE_APP" || die "Could not assemble the Game Mode bundle at $GAMEMODE_APP."
   echo "@done Game Mode bundle assembled at $GAMEMODE_APP."
 }
@@ -2051,8 +1925,7 @@ cmd_app_set() {
   case "$key" in
     activeServerId)
       if [ -n "$val" ]; then
-        valid_id "$val" || die "Invalid server id: $val"
-        [ -f "$(server_json "$val")" ] || die "Server instance not found: $val"
+        require_server "$val"
       fi
       APP_ACTIVE_SERVER="$val"
       ;;
@@ -2070,33 +1943,17 @@ cmd_app_set() {
 }
 
 cmd_server_list() {
-  local details=0 d id active=""
-  [ "${1:-}" = "--details" ] && details=1
-  if [ -f "$APP_JSON" ]; then
-    load_app_json
-    active="$APP_ACTIVE_SERVER"
-  fi
+  local d
   [ -d "$SERVERS_DIR" ] || return 0
   for d in "$SERVERS_DIR"/*; do
-    [ -f "$d/instance.json" ] || continue
-    id="${d##*/}"
-    if [ "$details" -eq 1 ]; then
-      load_instance "$id"
-      printf '%s|%s|%s|%s|%s\n' "$INST_ID" "$INST_NAME" "$INST_SOURCE" "$INST_DRIVER" "$([ "$INST_ID" = "$active" ] && echo active || echo inactive)"
-    else
-      printf '%s\n' "$id"
-    fi
+    [ ! -f "$d/instance.json" ] || printf '%s\n' "${d##*/}"
   done
 }
 
-CREATED_SERVER_ID=""
-CREATED_SERVER_NAME=""
-
+# Leaves the new server locked and loaded
 create_server_instance() {
-  local name="" source="" gpath="" driver="d9mt" lex="" lcwd="" dex="" den="false"
-  local largs=() dargs=()
-  CREATED_SERVER_ID=""
-  CREATED_SERVER_NAME=""
+  local name="" source="" gpath="" driver="d9mt" lex="" dex="" id
+  local largs=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) [ $# -ge 2 ] || die "--name requires a value"; name=$2; shift 2 ;;
@@ -2105,10 +1962,7 @@ create_server_instance() {
       --driver) [ $# -ge 2 ] || die "--driver requires d9mt or mullion"; driver=$2; shift 2 ;;
       --launcher) [ $# -ge 2 ] || die "--launcher requires a path"; lex=$2; shift 2 ;;
       --launcher-arg) [ $# -ge 2 ] || die "--launcher-arg requires a value"; largs[${#largs[@]}]=$2; shift 2 ;;
-      --launcher-cwd) [ $# -ge 2 ] || die "--launcher-cwd requires a path"; lcwd=$2; shift 2 ;;
       --direct-client) [ $# -ge 2 ] || die "--direct-client requires a path"; dex=$2; shift 2 ;;
-      --direct-client-arg) [ $# -ge 2 ] || die "--direct-client-arg requires a value"; dargs[${#dargs[@]}]=$2; shift 2 ;;
-      --direct-client-enabled) [ $# -ge 2 ] || die "--direct-client-enabled requires true or false"; den=$2; shift 2 ;;
       *) die "Unknown option for server-create: $1" ;;
     esac
   done
@@ -2124,26 +1978,19 @@ create_server_instance() {
     [ -n "$gpath" ] || die "--game-path is required when --source is 'linked'."
     case "$gpath" in /*) ;; *) die "--game-path must be an absolute POSIX path." ;; esac
     [ -d "$gpath" ] && [ -r "$gpath" ] || die "Linked game folder does not exist or is not readable: $gpath"
+    gpath="$(strip_trailing_slashes "$gpath")"
   fi
 
   [ -z "$lex" ] || valid_entry_path "$lex" || die "Invalid --launcher path: $lex"
-  [ -z "$lcwd" ] || valid_entry_path "$lcwd" || die "Invalid --launcher-cwd path: $lcwd"
-  if [ -n "$dex" ]; then
-    valid_entry_path "$dex" || die "Invalid --direct-client path: $dex"
-    valid_bool "$den" || die "--direct-client-enabled must be true or false."
-  fi
+  [ -z "$dex" ] || valid_entry_path "$dex" || die "Invalid --direct-client path: $dex"
 
   init_logfile
-  local id
+  id="$(reserve_server_slug "$name")" || die "Could not create a server folder in $SERVERS_DIR."
   if [ -n "$DRY" ]; then
-    id="$(slugify_name "$name")"
     echo "[dry-run] create server instance $id ($name, source=$source, driver=$driver)"
-    CREATED_SERVER_ID="$id"
-    CREATED_SERVER_NAME="$name"
-    return 0
+  else
+    PENDING_SERVER_DIR="$(server_dir "$id")"
   fi
-  id="$(reserve_server_slug "$name")"
-  PENDING_SERVER_DIR="$(server_dir "$id")"
   lock_acquire "$(server_lock "$id")"
 
   reset_instance_vars
@@ -2152,26 +1999,21 @@ create_server_instance() {
   INST_SOURCE="$source"
   INST_GAME_PATH="$gpath"
   INST_LAUNCHER_EXE="$lex"
-  INST_LAUNCHER_CWD="$lcwd"
-  if [ "${#largs[@]}" -gt 0 ]; then INST_LAUNCHER_ARGS=("${largs[@]}"); fi
+  INST_LAUNCHER_ARGS=(${largs[@]+"${largs[@]}"})
   if [ -n "$dex" ]; then
     INST_HAS_DIRECT="true"
     INST_DIRECT_EXE="$dex"
-    INST_DIRECT_ENABLED="$den"
-    if [ "${#dargs[@]}" -gt 0 ]; then INST_DIRECT_ARGS=("${dargs[@]}"); fi
   fi
   INST_DRIVER="$driver"
   INST_CREATED_AT="$(utc_now)"
 
   if [ "$source" = "installer" ]; then
-    mkdir -p "$(server_dir "$id")/game"
+    run mkdir -p "$(server_dir "$id")/game"
   fi
   write_instance
   PENDING_SERVER_DIR=""
   write_server_runtime
-  lock_release "$(server_lock "$id")"
 
-  # Set activeServerId in app.json if none is currently set
   lock_acquire "$APP_LOCK"
   load_app_json
   if [ -z "$APP_ACTIVE_SERVER" ]; then
@@ -2179,26 +2021,19 @@ create_server_instance() {
     write_app_json
   fi
   lock_release "$APP_LOCK"
-
-  CREATED_SERVER_ID="$id"
-  CREATED_SERVER_NAME="$name"
 }
 
 cmd_server_create() {
   create_server_instance ${1+"$@"}
-  echo "id=$CREATED_SERVER_ID"
-  echo "@done Created server instance $CREATED_SERVER_ID ($CREATED_SERVER_NAME)."
+  close_server
+  echo "id=$INST_ID"
+  echo "@done Created server instance $INST_ID ($INST_NAME)."
 }
 
 cmd_server_inspect() {
-  local id="${1:-}" as_json=0 launchable="no" pstate
-  [ -n "$id" ] || die "Usage: swg.sh server-inspect <id> [--json]"
-  [ "${2:-}" = "--json" ] && as_json=1
+  local id="${1:-}" launchable="no" pstate
+  [ -n "$id" ] || die "Usage: swg.sh server-inspect <id>"
   load_instance "$id"
-  if [ "$as_json" -eq 1 ]; then
-    cat "$(server_json "$id")"
-    return 0
-  fi
   if [ -n "$INST_LAUNCHER_EXE" ] || { [ "$INST_HAS_DIRECT" = "true" ] && [ "$INST_DIRECT_ENABLED" = "true" ]; }; then
     launchable="yes"
   fi
@@ -2240,25 +2075,14 @@ cmd_server_update() {
   local id="${1:-}"
   [ -n "$id" ] || die "Usage: swg.sh server-update <id> [options...]"
   shift
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
   init_logfile
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
+  open_server "$id"
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --name)
         [ $# -ge 2 ] && [ -n "$2" ] || die "--name requires a non-empty value"
         INST_NAME=$2
-        shift 2
-        ;;
-      --driver)
-        [ $# -ge 2 ] || die "--driver requires d9mt or mullion"
-        valid_driver "$2" || die "Invalid driver: $2"
-        [ "$2" != "mullion" ] || require_mullion_supported
-        INST_DRIVER=$2
         shift 2
         ;;
       --launcher)
@@ -2269,25 +2093,6 @@ cmd_server_update() {
         ;;
       --clear-launcher)
         INST_LAUNCHER_EXE=""
-        shift
-        ;;
-      --launcher-arg)
-        [ $# -ge 2 ] || die "--launcher-arg requires a value"
-        INST_LAUNCHER_ARGS[${#INST_LAUNCHER_ARGS[@]}]=$2
-        shift 2
-        ;;
-      --clear-launcher-args)
-        INST_LAUNCHER_ARGS=()
-        shift
-        ;;
-      --launcher-cwd)
-        [ $# -ge 2 ] || die "--launcher-cwd requires a path"
-        valid_entry_path "$2" || die "Invalid launcher workingDirectory: $2"
-        INST_LAUNCHER_CWD=$2
-        shift 2
-        ;;
-      --clear-launcher-cwd)
-        INST_LAUNCHER_CWD=""
         shift
         ;;
       --direct-client)
@@ -2309,10 +2114,6 @@ cmd_server_update() {
         INST_DIRECT_ARGS[${#INST_DIRECT_ARGS[@]}]=$2
         shift 2
         ;;
-      --clear-direct-client-args)
-        INST_DIRECT_ARGS=()
-        shift
-        ;;
       --direct-client-enabled)
         [ $# -ge 2 ] || die "--direct-client-enabled requires true or false"
         valid_bool "$2" || die "directClient.enabled must be true or false"
@@ -2329,19 +2130,16 @@ cmd_server_update() {
   write_instance
   apply_prefix_registry "$(server_prefix "$id")"
   write_server_runtime
-  lock_release "$(server_lock "$id")"
+  close_server
   echo "@done Updated server instance $id."
 }
 
 cmd_server_set() {
   local id="${1:-}" key="${2:-}" val="${3:-}"
   [ -n "$id" ] && [ -n "$key" ] && [ -n "$val" ] || die "Usage: swg.sh server-set <id> <key> <value>"
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
 
   init_logfile
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
+  open_server "$id"
 
   case "$key" in
     driver)
@@ -2409,12 +2207,12 @@ cmd_server_set() {
   write_instance
   apply_prefix_registry "$(server_prefix "$id")"
   write_server_runtime
-  lock_release "$(server_lock "$id")"
+  close_server
   echo "@done Updated $id $key=$val."
 }
 
 cmd_server_remove() {
-  local id="${1:-}" delete_game=0 keep_game=0 preserved="" sdir gdir
+  local id="${1:-}" delete_game=0 keep_game=0 preserved="" sdir gdir trash contents
   [ -n "$id" ] || die "Usage: swg.sh server-remove <id> [--delete-game|--keep-game]"
   shift
   while [ $# -gt 0 ]; do
@@ -2427,18 +2225,15 @@ cmd_server_remove() {
   [ $((delete_game + keep_game)) -le 1 ] || die "Pass at most one of --delete-game or --keep-game."
 
   init_logfile
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
+  open_server "$id"
   sdir="$(server_dir "$id")"
   gdir="$sdir/game"
 
-  if [ "$INST_SOURCE" = "installer" ] && [ -d "$gdir" ] && [ -n "$(ls -A "$gdir" 2>/dev/null)" ]; then
-    if [ "$delete_game" -eq 0 ] && [ "$keep_game" -eq 0 ]; then
+  if [ "$INST_SOURCE" = "installer" ] && [ -d "$gdir" ] && [ $((delete_game + keep_game)) -eq 0 ]; then
+    contents="$(ls -A "$gdir" 2>/dev/null)" ||
+      die "Managed game folder $gdir can't be read. Pass --delete-game to delete it or --keep-game to preserve it."
+    [ -z "$contents" ] ||
       die "Managed game folder $gdir is not empty. Pass --delete-game to delete it or --keep-game to preserve it."
-    fi
   fi
 
   stop_prefix_wine "$(server_prefix "$id")"
@@ -2452,10 +2247,13 @@ cmd_server_remove() {
 
   # For source="linked", external INST_GAME_PATH is NEVER touched or deleted (ADR 0004)
   run rm -rf "$(server_shaders "$id")" "$(server_logs "$id")"
-  lock_release "$(server_lock "$id")"
-  run rm -rf "$sdir"
+  # The rename takes instance.json and the lock away at once, so no other operation finds a server
+  # that is half deleted
+  trash="$SERVERS_DIR/.removed-$id.$$"
+  run mv "$sdir" "$trash" || die "Could not remove $sdir."
+  close_server
+  run rm -rf "$trash" || warn "Could not delete all of $trash."
 
-  # Update app.json activeServerId if this server was active
   lock_acquire "$APP_LOCK"
   load_app_json
   if [ "$APP_ACTIVE_SERVER" = "$id" ]; then
@@ -2476,20 +2274,6 @@ cmd_server_remove() {
   echo "@done Removed server instance $id."
 }
 
-cmd_prepare_prefix() {
-  local id="${1:-}"
-  [ -n "$id" ] || die "Usage: swg.sh prepare-prefix <id>"
-  init_logfile
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
-  prepare_prefix_locked
-  lock_release "$(server_lock "$id")"
-  echo "@done Prefix ready for $id."
-}
-
 cmd_reset_prefix() {
   local id="${1:-}" confirm=0 preserve=0 prefix gpath dc_items
   [ -n "$id" ] || die "Usage: swg.sh reset-prefix <id> [--confirm] [--preserve-drive-c]"
@@ -2503,11 +2287,7 @@ cmd_reset_prefix() {
   done
 
   init_logfile
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
+  open_server "$id"
   prefix="$(server_prefix "$id")"
   gpath="$(resolved_game_path)"
 
@@ -2539,7 +2319,7 @@ cmd_reset_prefix() {
   step "Stopping Wine session for $INST_NAME"
   stop_prefix_wine "$prefix"
 
-  if [ "$preserve" -eq 1 ] && [ -n "$dc_items" ] && [ -z "$DRY" ]; then
+  if [ "$preserve" -eq 1 ] && [ -n "$dc_items" ]; then
     step "Preserving game files from drive_c/"
     preserve_drive_c_items "$prefix" "$gpath" "$dc_items"
   fi
@@ -2555,43 +2335,9 @@ cmd_reset_prefix() {
   INST_PREFIX_UPDATED_AT=""
   [ -n "$DRY" ] || write_instance
 
-  prepare_prefix_locked
-  lock_release "$(server_lock "$id")"
+  prepare_prefix_locked missing
+  close_server
   echo "@done Rebuilt Wine prefix for $id."
-}
-
-cmd_ensure_d3dx9() {
-  local id="${1:-}" prefix state
-  [ -n "$id" ] || die "Usage: swg.sh ensure-d3dx9 <id>"
-  init_logfile
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
-  prefix="$(server_prefix "$id")"
-  state="$(prefix_state_of "$id")"
-  if [ -d "$prefix" ]; then
-    read_prefix_stamp "$prefix" || true
-  fi
-  case "$state" in
-    missing)
-      die "Prefix does not exist for $id. Run prepare-prefix first."
-      ;;
-    stamp-missing)
-      die "Prefix at $prefix exists without a valid .engine-stamp. Refusing to modify stamp; run 'reset-prefix $id --confirm' after verifying drive_c."
-      ;;
-    engine-mismatch)
-      die "Prefix at $prefix belongs to engine '$STAMP_ENGINE_ID' ($STAMP_ENGINE_ARCH), but active engine is '$ENGINE_ID' ($ENGINE_ARCH). Refusing to modify stamp; run 'reset-prefix $id --confirm' to rebuild."
-      ;;
-  esac
-  install_d3dx9_in_prefix "$prefix"
-  if [ -z "$DRY" ]; then
-    write_prefix_stamp "$prefix" "${STAMP_DRIVER_APPLIED:-$INST_DRIVER}" "true"
-    write_instance
-  fi
-  lock_release "$(server_lock "$id")"
-  echo "@done Installed d3dx9_31.dll for $id."
 }
 
 cmd_scan_executables() {
@@ -2602,7 +2348,7 @@ cmd_scan_executables() {
 }
 
 cmd_link_folder() {
-  local gpath="" name="" driver="d9mt" lex="" dex="" no_prefix=0
+  local gpath="" name="" driver="d9mt" lex="" dex=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --path) [ $# -ge 2 ] || die "--path requires an absolute directory"; gpath=$2; shift 2 ;;
@@ -2610,7 +2356,6 @@ cmd_link_folder() {
       --driver) [ $# -ge 2 ] || die "--driver requires d9mt or mullion"; driver=$2; shift 2 ;;
       --launcher) [ $# -ge 2 ] || die "--launcher requires a relative path"; lex=$2; shift 2 ;;
       --direct-client) [ $# -ge 2 ] || die "--direct-client requires a relative path"; dex=$2; shift 2 ;;
-      --no-prefix) no_prefix=1; shift ;;
       *) die "Unknown option for link-folder: $1" ;;
     esac
   done
@@ -2621,10 +2366,7 @@ cmd_link_folder() {
   valid_driver "$driver" || die "--driver must be 'd9mt' or 'mullion'."
   [ "$driver" != "mullion" ] || require_mullion_supported
 
-  # Strip trailing slash (except root)
-  while [ "${#gpath}" -gt 1 ] && [ "${gpath%/}" != "$gpath" ]; do
-    gpath="${gpath%/}"
-  done
+  gpath="$(strip_trailing_slashes "$gpath")"
 
   # Pre-fill "SWG Legends" when SWGLonMac/Game is detected (ADR 0004)
   if [ -z "$name" ]; then
@@ -2659,20 +2401,12 @@ cmd_link_folder() {
   [ -z "$lex" ] || create_args+=(--launcher "$lex")
   [ -z "$dex" ] || create_args+=(--direct-client "$dex")
 
-  local id
   create_server_instance "${create_args[@]}"
-  id="$CREATED_SERVER_ID"
-  [ -n "$id" ] || die "Failed to create linked server instance."
+  prepare_prefix_locked
+  close_server
 
-  if [ "$no_prefix" -eq 0 ]; then
-    lock_acquire "$(server_lock "$id")"
-    load_instance "$id"
-    prepare_prefix_locked
-    lock_release "$(server_lock "$id")"
-  fi
-
-  echo "id=$id"
-  echo "@done Linked existing folder for $id ($name)."
+  echo "id=$INST_ID"
+  echo "@done Linked existing folder for $INST_ID ($name)."
 }
 
 cmd_run_installer() {
@@ -2692,18 +2426,11 @@ cmd_run_installer() {
 
   if [ -z "$id" ]; then
     [ -n "$name" ] || die "--name is required when creating a new server instance via run-installer."
-    valid_driver "$driver" || die "--driver must be 'd9mt' or 'mullion'."
-    [ "$driver" != "mullion" ] || require_mullion_supported
     create_server_instance --name "$name" --source installer --driver "$driver"
-    id="$CREATED_SERVER_ID"
-    [ -n "$id" ] || die "Failed to create server instance."
+    id="$INST_ID"
   else
-    valid_id "$id" || die "Invalid server id: $id"
-    [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
+    open_server "$id"
   fi
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
   prepare_prefix_locked
 
   phase 4
@@ -2717,13 +2444,10 @@ cmd_run_installer() {
   if [ -n "$DRY" ]; then
     echo "[dry-run] $RES/wine-wrapper.sh --env $(server_runtime "$id")/env --mode installer -- ${args[*]}"
   else
-    /bin/bash "$RES/wine-wrapper.sh" --env "$(server_runtime "$id")/env" --mode installer -- "${args[@]}" || {
-      lock_release "$(server_lock "$id")"
+    /bin/bash "$RES/wine-wrapper.sh" --env "$(server_runtime "$id")/env" --mode installer -- "${args[@]}" ||
       die "Installer exited with an error (see $(server_logs "$id")/wine.log)."
-    }
   fi
 
-  # Scan for candidate launcher executables (game/ first, then standard drive_c/ locations)
   local candidates=() line
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -2734,11 +2458,10 @@ cmd_run_installer() {
   if [ -z "$INST_LAUNCHER_EXE" ] && [ "${#candidates[@]}" -eq 1 ]; then
     INST_LAUNCHER_EXE="${candidates[0]}"
     write_instance
-    write_server_runtime
     say "Detected launcher executable: $INST_LAUNCHER_EXE"
   fi
 
-  lock_release "$(server_lock "$id")"
+  close_server
   echo "id=$id"
   echo "@done Installer finished for $id."
 }
@@ -2756,36 +2479,22 @@ cmd_launch() {
   done
 
   init_logfile
-  valid_id "$id" || die "Invalid server id: $id"
-  [ -f "$(server_json "$id")" ] || die "Server instance not found: $id"
-
-  lock_acquire "$(server_lock "$id")"
-  load_instance "$id"
-
-  if [ "$INST_DRIVER" = "mullion" ]; then
-    require_mullion_supported
-  fi
+  open_server "$id"
 
   gpath="$(resolved_game_path)"
   prefix="$(server_prefix "$id")"
-  if [ "$INST_SOURCE" = "linked" ]; then
-    # Never create an empty directory for a missing linked folder (ADR 0004)
-    [ -d "$gpath" ] && [ -r "$gpath" ] || die "Linked game folder is missing or unreadable: $gpath"
-  fi
 
-  if [ "$force_direct" -eq 1 ]; then
-    [ "$INST_HAS_DIRECT" = "true" ] && [ -n "$INST_DIRECT_EXE" ] || die "No direct game client is configured for $INST_NAME."
+  if [ "$force_direct" -eq 1 ] && [ -z "$INST_DIRECT_EXE" ]; then
+    die "No direct game client is configured for $INST_NAME."
+  fi
+  if [ "$force_direct" -eq 1 ] || [ "$INST_DIRECT_ENABLED" = "true" ]; then
     target_exe="$INST_DIRECT_EXE"
-    if [ "${#INST_DIRECT_ARGS[@]}" -gt 0 ]; then target_args=("${INST_DIRECT_ARGS[@]}"); fi
-    mode="game"
-  elif [ "$INST_HAS_DIRECT" = "true" ] && [ "$INST_DIRECT_ENABLED" = "true" ]; then
-    target_exe="$INST_DIRECT_EXE"
-    if [ "${#INST_DIRECT_ARGS[@]}" -gt 0 ]; then target_args=("${INST_DIRECT_ARGS[@]}"); fi
+    target_args=(${INST_DIRECT_ARGS[@]+"${INST_DIRECT_ARGS[@]}"})
     mode="game"
   elif [ -n "$INST_LAUNCHER_EXE" ]; then
     target_exe="$INST_LAUNCHER_EXE"
     target_cwd="$INST_LAUNCHER_CWD"
-    if [ "${#INST_LAUNCHER_ARGS[@]}" -gt 0 ]; then target_args=("${INST_LAUNCHER_ARGS[@]}"); fi
+    target_args=(${INST_LAUNCHER_ARGS[@]+"${INST_LAUNCHER_ARGS[@]}"})
     mode="launcher"
   else
     die "No launch executable is configured for $INST_NAME. Run an installer or choose an executable first."
@@ -2795,8 +2504,7 @@ cmd_launch() {
 
   INST_LAST_PLAYED_AT="$(utc_now)"
   write_instance
-  write_server_runtime
-  lock_release "$(server_lock "$id")"
+  close_server
 
   win_exe="$(to_windows_path "$target_exe")"
   if [ -n "$target_cwd" ]; then
@@ -2820,7 +2528,7 @@ cmd_launch() {
 
 # --- Dispatch
 cmd="${1:-}"
-[ -n "$cmd" ] || { echo "usage: swg.sh <status|setup-engine|assemble-gamemode|app-set|server-list|server-create|server-inspect|server-update|server-set|server-remove|prepare-prefix|reset-prefix|ensure-d3dx9|scan-executables|run-installer|link-folder|launch> [args...]" >&2; exit 2; }
+[ -n "$cmd" ] || { echo "usage: swg.sh <status|setup-engine|assemble-gamemode|app-set|server-list|server-create|server-inspect|server-update|server-set|server-remove|reset-prefix|scan-executables|run-installer|link-folder|launch> [args...]" >&2; exit 2; }
 shift
 
 case "$cmd" in
@@ -2834,9 +2542,7 @@ case "$cmd" in
   server-update) cmd_server_update ${1+"$@"} ;;
   server-set) cmd_server_set ${1+"$@"} ;;
   server-remove) cmd_server_remove ${1+"$@"} ;;
-  prepare-prefix) cmd_prepare_prefix ${1+"$@"} ;;
   reset-prefix) cmd_reset_prefix ${1+"$@"} ;;
-  ensure-d3dx9) cmd_ensure_d3dx9 ${1+"$@"} ;;
   scan-executables) cmd_scan_executables ${1+"$@"} ;;
   run-installer) cmd_run_installer ${1+"$@"} ;;
   link-folder) cmd_link_folder ${1+"$@"} ;;
