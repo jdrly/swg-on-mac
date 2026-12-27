@@ -643,6 +643,18 @@ valid_mouse_speed() {
   }'
 }
 
+# plutil prints the JSON number 2.5 as 2.500000, jq as 2.5: drop the extra zeros, but keep 1.0
+canonical_mouse_speed() {
+  local v=$1
+  while :; do
+    case "$v" in
+      *.?*0) v="${v%0}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$v"
+}
+
 # Validate launcher/directClient executable or workingDirectory per ADR 0004:
 # either a relative POSIX path (no leading /, no .., no \) OR C:/... (no .., no \)
 valid_entry_path() {
@@ -950,6 +962,7 @@ load_instance() {
   valid_bool "$INST_PHYS_KEYS" || die "Invalid settings.keyboard.physicalKeyboard in $f."
   valid_bool "$INST_RAW_MOUSE" || die "Invalid settings.mouse.rawMouseLook in $f."
   valid_mouse_speed "$INST_MOUSE_SPEED" || die "Invalid settings.mouse.mouseLookSpeed in $f."
+  INST_MOUSE_SPEED="$(canonical_mouse_speed "$INST_MOUSE_SPEED")"
   valid_bool "$INST_DEBUG_LOG" || die "Invalid settings.troubleshooting.debugLogging in $f."
 
   INST_PREFIX_MODE="$(json_get_or "$f" prefix.mode isolated)"
@@ -2373,7 +2386,7 @@ cmd_server_set() {
       ;;
     mouse.mouseLookSpeed)
       valid_mouse_speed "$val" || die "mouse.mouseLookSpeed must be between 0.1 and 10.0."
-      INST_MOUSE_SPEED=$val
+      INST_MOUSE_SPEED="$(canonical_mouse_speed "$val")"
       ;;
     troubleshooting.debugLogging)
       valid_bool "$val" || die "troubleshooting.debugLogging must be true or false."

@@ -1916,7 +1916,24 @@ EOF
 
   # wine-wrapper.sh
   envlog="$LOGS/servers/$id/effective-env.txt"
-  fx_a64_swg server-set "$id" mouse.mouseLookSpeed 2.5 >/dev/null
+  # Speeds as plutil prints them, given to server-set and read back from instance.json
+  local json="$APP_SUP/servers/$id/instance.json" want
+  while read -r f want; do
+    fx_a64_swg server-set "$id" mouse.mouseLookSpeed "$f" >/dev/null
+    check "mouseLookSpeed $f: server-set saves $want" grep -qx " *\"mouseLookSpeed\": $want" "$json"
+    sed "s/\"mouseLookSpeed\": .*/\"mouseLookSpeed\": $f/" "$json" >"$ROOT/a64-speed.json"
+    cp "$ROOT/a64-speed.json" "$json"
+    fx_a64_swg server-set "$id" graphics.vsync true >/dev/null
+    check "mouseLookSpeed $f: a reload saves $want" grep -qx " *\"mouseLookSpeed\": $want" "$json"
+    check "mouseLookSpeed $f: runtime/env has $want" grep -qx "SWG_MOUSE_SPEED=\"$want\"" "$APP_SUP/servers/$id/runtime/env"
+    check "mouseLookSpeed $f: user.reg has $want" grep -qxF "\"RawMouseGameControllerScale\"=\"$want\"" "$prefix/user.reg"
+  done <<'EOF'
+1.000000 1.0
+1.750000 1.75
+2 2
+10.000000 10.0
+2.500000 2.5
+EOF
   for driver in d9mt mullion; do
     fx_a64_swg server-set "$id" driver "$driver" >/dev/null
     fx_a64_swg server-set "$id" game.gameMode true >/dev/null
