@@ -1,12 +1,13 @@
 #!/bin/bash
 # SWG on Mac backend: engine setup, per-server instance & isolated prefix manager,
-# graphics driver configuration (d9mt / Mullion), D3DX on-demand runtime, and launch orchestration.
+# graphics driver configuration (d9mt / Mullion), D3DX and Java on-demand runtimes, migration from SWGL
+# on Mac, and launch orchestration.
 #
 # Subcommands:
 #   swg.sh status
 #   swg.sh setup-engine
 #   swg.sh assemble-gamemode
-#   swg.sh app-set <activeServerId|checkForUpdates> <value>
+#   swg.sh app-set <activeServerId|checkForUpdates|swglMigrationDismissed> <value>
 #   swg.sh server-list
 #   swg.sh server-create --name <name> --source <installer|linked> [options...]
 #   swg.sh server-inspect <id>
@@ -17,6 +18,7 @@
 #   swg.sh scan-executables <id>
 #   swg.sh run-installer (--installer <exe> --name <name> [--driver <d>] | --id <id> --installer <exe>)
 #   swg.sh link-folder --path <abs-dir> [--name <name>] [--driver <d>] [--launcher <rel>] [--direct-client <rel>]
+#   swg.sh migrate-swgl [--name <name>]
 #   swg.sh launch <id> [--direct]
 #
 # Environment:
@@ -26,6 +28,7 @@
 #   SWG_ON_MAC_ENGINE_ID=<id>        sandbox-only engine ID override for testing
 #   SWG_ON_MAC_ENGINE_ARCH=<arch>    sandbox-only engine arch override for testing
 #   SWG_ON_MAC_ARM64_COMPONENTS=<dir> sandbox-only stand-in for the bundled components-arm64 folder
+#   SWG_ON_MAC_JRE_HOME=<dir>        sandbox-only Java home for JAR launchers (downloads none)
 #   SWG_ON_MAC_LSREGISTER=<cmd>      sandbox-only stand-in for lsregister (a sandbox runs none otherwise)
 #   SWG_LOCK_TIMEOUT=<secs>          lock acquisition timeout in seconds (default 10, for the Wine engine 3600)
 #
@@ -87,6 +90,14 @@ DXREDIST_URLS=(
   "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"
   "https://files.holarse-linuxgaming.de/mirrors/microsoft/directx_Jun2010_redist.exe"
 )
+
+# Java 8 with JavaFX for server launchers that are a JAR inside an .exe and come without a Windows JRE
+# (ADR 0006): downloaded on demand from Azul, never bundled in the app.
+JRE8_ID="zulu8.96.0.205-fx-arm64"
+JRE8_TITLE="Azul Zulu 8 + JavaFX (macOS arm64)"
+JRE8_URL="https://cdn.azul.com/zulu/bin/zulu8.96.0.205-ca-fx-jre8.0.504-macosx_aarch64.tar.gz"
+JRE8_SIZE=92387184
+JRE8_SHA256="97d384e8ed02b5042c51fd19c94e2b8c33070ab913a24d1f7ab8e376e816fc16"
 
 SCHEMA_VERSION=1
 MACOS_MULLION_MIN="26.4"
@@ -190,6 +201,7 @@ APP_LOCK="$SWG_APP_SUPPORT/.app.lock"
 ENGINE_LOCK="$SWG_APP_SUPPORT/.engine.lock"
 ENGINES_DIR="$SWG_APP_SUPPORT/engines"
 ENGINE_DIR="$ENGINES_DIR/$ENGINE_ID"
+JRE8_DIR="$ENGINES_DIR/$JRE8_ID"
 GAMEMODE_DIR="$SWG_APP_SUPPORT/gamemode/$ENGINE_ID"
 # The Dock shows this bundle's file name as the game's name. macOS keeps "no icon" for a bundle
 # identifier it once saw without one, and GAMEMODE_APP_OLD (cz.jandrly.swgonmac.game) had none, so
@@ -209,6 +221,11 @@ SERVERS_DIR="$SWG_APP_SUPPORT/servers"
 DOWNLOADS_DIR="$SWG_CACHES/downloads"
 SHADERS_DIR="$SWG_CACHES/shaders"
 APP_LOG="$SWG_LOGS/app.log"
+# SWGL on Mac's own folders, only ever read (ADR 0006). Under $H, so a sandbox never sees the real ones.
+SWGL_SUPPORT="$H/Library/Application Support/SWGLonMac"
+SWGL_GAME="$SWGL_SUPPORT/Game"
+SWGL_SETTINGS="$SWGL_SUPPORT/settings.conf"
+SWGL_D3DX9_CACHE="$H/Library/Caches/SWGLonMac/d3dx9/d3dx9_31.dll"
 LOGFILE="/dev/null"
 
 # --- Output & logging protocol
@@ -798,10 +815,12 @@ gamemode_ready() {
 # --- app.json state (locked, atomic, schemaVersion validated)
 APP_ACTIVE_SERVER=""
 APP_CHECK_UPDATES="true"
+APP_SWGL_DISMISSED="false"
 
 load_app_json() {
   APP_ACTIVE_SERVER=""
   APP_CHECK_UPDATES="$([ "$CHANNEL" = "dev" ] && echo false || echo true)"
+  APP_SWGL_DISMISSED="false"
   [ -f "$APP_JSON" ] || return 0
 
   json_validate "$APP_JSON" || die "Invalid or unreadable metadata file: $APP_JSON"
@@ -813,6 +832,8 @@ load_app_json() {
   fi
   APP_CHECK_UPDATES="$(json_get_or "$APP_JSON" checkForUpdates "$APP_CHECK_UPDATES")"
   valid_bool "$APP_CHECK_UPDATES" || die "Invalid checkForUpdates in $APP_JSON."
+  APP_SWGL_DISMISSED="$(json_get_or "$APP_JSON" swglMigrationDismissed false)"
+  valid_bool "$APP_SWGL_DISMISSED" || die "Invalid swglMigrationDismissed in $APP_JSON."
 }
 
 write_app_json() {
@@ -822,7 +843,8 @@ write_app_json() {
     if [ -n "$APP_ACTIVE_SERVER" ]; then
       printf '  "activeServerId": %s,\n' "$(json_quote "$APP_ACTIVE_SERVER")"
     fi
-    printf '  "checkForUpdates": %s\n' "$APP_CHECK_UPDATES"
+    printf '  "checkForUpdates": %s,\n' "$APP_CHECK_UPDATES"
+    printf '  "swglMigrationDismissed": %s\n' "$APP_SWGL_DISMISSED"
     printf '}\n'
   } | put_atomic_json "$APP_JSON"
 }
@@ -1338,9 +1360,15 @@ stop_prefix_wine() {
   HOME="$H" WINEPREFIX="$prefix" "$server" -w >>"$LOGFILE" 2>&1 || true
 }
 
-# --- Verified archive download helper (engine tarball)
-is_xz_archive() {
-  [ "$(head -c 6 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "fd377a585a00" ]
+# --- Verified archive download helper (engine and Java tarballs)
+# has_archive_magic <file> <archive name>: it starts like a .tar.gz or .tar.xz, whichever the name says
+has_archive_magic() {
+  local magic
+  magic="$(head -c 6 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  case "$2" in
+    *.tar.gz) [ "${magic:0:4}" = "1f8b" ] ;;
+    *) [ "$magic" = "fd377a585a00" ] ;;
+  esac
 }
 
 fetch_verified() {
@@ -1366,7 +1394,7 @@ fetch_verified() {
       hdr=(-H "Accept: application/octet-stream")
     fi
     for try in 1 2 3; do
-      if [ -f "$tmp" ] && { [ "$(file_size "$tmp")" -gt "$size" ] || ! is_xz_archive "$tmp"; }; then
+      if [ -f "$tmp" ] && { [ "$(file_size "$tmp")" -gt "$size" ] || ! has_archive_magic "$tmp" "$fname"; }; then
         rm -f "$tmp"
       fi
       curl -fsSL --connect-timeout 20 --speed-limit 10240 --speed-time 60 -C - ${hdr[@]+"${hdr[@]}"} \
@@ -1669,6 +1697,132 @@ ensure_engine_locked() {
   rm -rf "$ENGINE_DIR"
   mv "$tmp_eng" "$ENGINE_DIR"
   assemble_gamemode
+}
+
+# --- Java 8 + JavaFX for JAR launchers (ADR 0006)
+# The Java home to use, or nothing if it isn't installed
+jre8_home() {
+  if [ -n "$ROOT" ] && [ -n "${SWG_ON_MAC_JRE_HOME:-}" ]; then
+    echo "$SWG_ON_MAC_JRE_HOME"
+  elif [ -x "$JRE8_DIR/Contents/Home/bin/java" ]; then
+    echo "$JRE8_DIR/Contents/Home"
+  elif [ -x "$JRE8_DIR/bin/java" ]; then
+    echo "$JRE8_DIR"
+  fi
+}
+
+jre8_ready() {
+  local home
+  home="$(jre8_home)"
+  [ -n "$home" ] && [ -x "$home/bin/java" ] || return 1
+  { [ -n "$ROOT" ] && [ -n "${SWG_ON_MAC_JRE_HOME:-}" ]; } ||
+    [ "$(cat "$JRE8_DIR/.jre-stamp" 2>/dev/null || true)" = "$JRE8_SHA256" ]
+}
+
+ensure_jre8() {
+  ! jre8_ready || return 0
+  if [ -n "$ROOT" ] && [ -n "${SWG_ON_MAC_JRE_HOME:-}" ]; then
+    die "No bin/java in SWG_ON_MAC_JRE_HOME=$SWG_ON_MAC_JRE_HOME."
+  fi
+  lock_engine
+  # Another process may have installed it during the wait
+  jre8_ready || install_jre8_locked
+  lock_release "$ENGINE_LOCK"
+}
+
+install_jre8_locked() {
+  local tmp_jre="$JRE8_DIR.new.$$"
+  step "Downloading $JRE8_TITLE"
+  FETCHED=""
+  fetch_verified "$JRE8_URL" "$JRE8_SHA256" "$JRE8_SIZE" "Java runtime"
+  step "Unpacking $JRE8_TITLE"
+  if [ -n "$DRY" ]; then
+    echo "[dry-run] unpack $FETCHED into $JRE8_DIR"
+    return 0
+  fi
+  rm -rf "$tmp_jre"
+  mkdir -p "$tmp_jre"
+  tar -xzf "$FETCHED" -C "$tmp_jre" --strip-components 1 || { rm -rf "$tmp_jre"; die "Could not unpack the Java runtime."; }
+  if [ ! -x "$tmp_jre/Contents/Home/bin/java" ] && [ ! -x "$tmp_jre/bin/java" ]; then
+    rm -rf "$tmp_jre"
+    die "The unpacked Java runtime is incomplete."
+  fi
+  printf '%s\n' "$JRE8_SHA256" | put_atomic "$tmp_jre/.jre-stamp" 644
+  rm -rf "$JRE8_DIR"
+  mv "$tmp_jre" "$JRE8_DIR"
+}
+
+# jar_launcher_main_class <launcher .exe>: the Main-Class of a JAR inside an .exe that has no Windows JRE
+# beside it; fails for any other program. The name goes to java as an argument, so only a plain class
+# name counts. A manifest wraps long lines and continues them after a space.
+jar_launcher_main_class() {
+  local host_exe=$1 mc re='^[A-Za-z_][A-Za-z0-9_$.]*$'
+  [ -f "$host_exe" ] && [ ! -d "${host_exe%/*}/lib/jre" ] || return 1
+  command -v unzip >/dev/null 2>&1 || return 1
+  # unzip reports the .exe part before the JAR as a warning, with an exit status of 1
+  mc="$({ unzip -p "$host_exe" META-INF/MANIFEST.MF </dev/null 2>/dev/null || true; } | LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^ / { if (!done) line = line substr($0, 2); next }
+    { check() }
+    $0 == "" { done = 1 }
+    { line = $0 }
+    END { check(); print mc }
+    function check() {
+      if (!done && tolower(line) ~ /^main-class:/) {
+        mc = substr(line, 12)
+        gsub(/^[ \t]+|[ \t]+$/, "", mc)
+      }
+    }')"
+  [[ $mc =~ $re ]] || return 1
+  printf '%s\n' "$mc"
+}
+
+# write_jar_launcher_shims <launcher .exe>: the programs a JAR launcher finds first in its PATH. "wine"
+# starts the game client in this server's prefix. The launcher's own name restarts it: after updating
+# itself it runs that and exits. Neither may keep the pipes of the launcher, which never reads them.
+write_jar_launcher_shims() {
+  local rdir logdir base=${1##*/} re='^[A-Za-z0-9_][A-Za-z0-9 ._()+-]*[.][Ee][Xx][Ee]$'
+  rdir="$(server_runtime "$INST_ID")"
+  logdir="$(server_logs "$INST_ID")"
+  {
+    printf '#!/bin/bash\n# Written by SWG on Mac at every launch: runs the game client for the Java launcher\n'
+    env_line wrapper "$RES/wine-wrapper.sh"
+    env_line env_file "$rdir/env"
+    env_line logdir "$logdir"
+    cat <<'EOF'
+[ $# -ge 1 ] || exit 2
+mode=launcher
+shopt -s nocasematch
+case "${1##*[/\\]}" in
+  SwgClientSetup*) ;;
+  SwgClient*.exe) mode=game ;;
+esac
+mkdir -p "$logdir"
+exec /bin/bash "$wrapper" --env "$env_file" --mode "$mode" -- "$@" </dev/null >>"$logdir/wine-shim.log" 2>&1
+EOF
+  } | put_atomic "$rdir/bin/wine" 755
+
+  if ! [[ $base =~ $re ]]; then
+    log "no restart shim for the launcher name $base"
+    return 0
+  fi
+  {
+    printf '#!/bin/bash\n# Written by SWG on Mac at every launch: opens the Java launcher again after it updated itself\n'
+    env_line backend "$RES/swg.sh"
+    env_line server_id "$INST_ID"
+    [ -z "$ROOT" ] || { env_line SWG_ON_MAC_ROOT "$ROOT"; echo "export SWG_ON_MAC_ROOT"; }
+    cat <<'EOF'
+parent=$PPID
+(
+  ticks=0
+  while kill -0 "$parent" 2>/dev/null && [ "$ticks" -lt 120 ]; do
+    sleep 0.5
+    ticks=$((ticks + 1))
+  done
+  exec /bin/bash "$backend" launch "$server_id"
+) </dev/null >/dev/null 2>&1 &
+EOF
+  } | put_atomic "$rdir/bin/$base" 755
 }
 
 # --- D3DX on-demand download (d3dx9_31.dll, never redistributed)
@@ -2023,6 +2177,26 @@ scan_executables_for_loaded() {
   fi
 }
 
+# detect_entry_points <game folder>: the first direct game client and server launcher in it, or ""
+DETECTED_CLIENT=""
+DETECTED_LAUNCHER=""
+detect_entry_points() {
+  local dir=$1 f rel lower
+  DETECTED_CLIENT=""
+  DETECTED_LAUNCHER=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="${f#./}"
+    ! is_excluded_exe "${rel##*/}" && valid_entry_path "$rel" || continue
+    lower="$(printf '%s' "${rel##*/}" | LC_ALL=C tr 'A-Z' 'a-z')"
+    case "$lower" in
+      swgclientsetup*.exe) ;;   # the game's settings program
+      swgclient*.exe) [ -n "$DETECTED_CLIENT" ] || DETECTED_CLIENT="$rel" ;;
+      *launcher*.exe) [ -n "$DETECTED_LAUNCHER" ] || DETECTED_LAUNCHER="$rel" ;;
+    esac
+  done < <(cd "$dir" && find . -maxdepth 2 -type f -iname '*.exe' 2>/dev/null | LC_ALL=C sort)
+}
+
 is_nsis_installer() {
   LC_ALL=C grep -a -q -F 'NullsoftInst' "$1" 2>/dev/null
 }
@@ -2067,9 +2241,22 @@ strip_trailing_slashes() {
   printf '%s\n' "$p"
 }
 
+# SWGL on Mac's game folder is there, and it was neither migrated, linked nor dismissed (after load_app_json)
+swgl_install_detected() {
+  local d gpath
+  [ "$APP_SWGL_DISMISSED" != "true" ] && [ -d "$SWGL_GAME" ] && [ -r "$SWGL_GAME" ] || return 1
+  [ -n "$(find "$SWGL_GAME/" -maxdepth 2 -type f -iname '*.exe' 2>/dev/null | head -n 1)" ] || return 1
+  for d in "$SERVERS_DIR"/*; do
+    [ -f "$d/instance.json" ] || continue
+    gpath="$(json_get "$d/instance.json" gamePath || true)"
+    [ -n "$gpath" ] || continue
+    if [ "$gpath" = "$SWGL_GAME" ] || [ "$gpath" -ef "$SWGL_GAME" ]; then return 1; fi
+  done
+}
+
 cmd_status() {
   load_app_json
-  local count=0 d
+  local count=0 d swgl=no swgl_path="" swgl_settings=no
   if [ -d "$SERVERS_DIR" ]; then
     for d in "$SERVERS_DIR"/*; do
       [ -f "$d/instance.json" ] && count=$((count + 1))
@@ -2091,6 +2278,14 @@ cmd_status() {
   echo "server_count=$count"
   echo "check_for_updates=$APP_CHECK_UPDATES"
   echo "app_support=$SWG_APP_SUPPORT"
+  if swgl_install_detected; then
+    swgl=yes
+    swgl_path="$SWGL_GAME"
+    [ ! -f "$SWGL_SETTINGS" ] || [ ! -r "$SWGL_SETTINGS" ] || swgl_settings=yes
+  fi
+  echo "swgl_detected=$swgl"
+  echo "swgl_game_path=$swgl_path"
+  echo "swgl_has_settings=$swgl_settings"
 }
 
 cmd_setup_engine() {
@@ -2111,7 +2306,7 @@ cmd_assemble_gamemode() {
 
 cmd_app_set() {
   local key="${1:-}" val="${2:-}"
-  [ -n "$key" ] || die "Usage: swg.sh app-set <activeServerId|checkForUpdates> <value>"
+  [ -n "$key" ] || die "Usage: swg.sh app-set <activeServerId|checkForUpdates|swglMigrationDismissed> <value>"
   init_logfile
   lock_acquire "$APP_LOCK"
   load_app_json
@@ -2125,6 +2320,10 @@ cmd_app_set() {
     checkForUpdates)
       valid_bool "$val" || die "checkForUpdates must be true or false."
       APP_CHECK_UPDATES="$val"
+      ;;
+    swglMigrationDismissed)
+      valid_bool "$val" || die "swglMigrationDismissed must be true or false."
+      APP_SWGL_DISMISSED="$val"
       ;;
     *)
       die "Unknown app setting: $key"
@@ -2571,19 +2770,9 @@ cmd_link_folder() {
 
   # Auto-detect launcher / direct client if omitted
   if [ -z "$lex" ] || [ -z "$dex" ]; then
-    local f rel lower
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      rel="${f#"$gpath/"}"
-      lower="$(printf '%s' "${rel##*/}" | LC_ALL=C tr 'A-Z' 'a-z')"
-      is_excluded_exe "${rel##*/}" && continue
-      if [ -z "$dex" ]; then
-        case "$lower" in swgclient*.exe) dex="$rel"; continue ;; esac
-      fi
-      if [ -z "$lex" ]; then
-        case "$lower" in *launcher*.exe) lex="$rel"; continue ;; esac
-      fi
-    done < <(find "$gpath" -maxdepth 2 -type f -iname '*.exe' 2>/dev/null | LC_ALL=C sort)
+    detect_entry_points "$gpath"
+    lex="${lex:-$DETECTED_LAUNCHER}"
+    dex="${dex:-$DETECTED_CLIENT}"
   fi
 
   init_logfile
@@ -2600,6 +2789,155 @@ cmd_link_folder() {
 
   echo "id=$INST_ID"
   echo "@done Linked existing folder for $INST_ID ($name)."
+}
+
+# --- Migration from SWGL on Mac (ADR 0006): reads its folders, never changes them
+# Take over SWGL on Mac's settings into INST_*. Its settings.conf is a shell file there, but here it is
+# only text: known KEY=value lines count, everything else is ignored.
+import_swgl_settings() {
+  local line key val applied retina
+  if [ -f "$SWGL_SETTINGS" ] && [ -r "$SWGL_SETTINGS" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        RETINA=on) INST_RETINA="true" ;;
+        RETINA=off) INST_RETINA="false" ;;
+        FPS_HUD=on) INST_METAL_HUD="true" ;;
+        FPS_HUD=off) INST_METAL_HUD="false" ;;
+        GAME_MODE=on) INST_GAME_MODE="true" ;;
+        GAME_MODE=off) INST_GAME_MODE="false" ;;
+        DEBUG=on) INST_DEBUG_LOG="true" ;;
+        DEBUG=off) INST_DEBUG_LOG="false" ;;
+        D3D9=d9mt|D3D9=mtld3d) ;;
+        D3D9=wined3d)
+          warn "SWGL on Mac was set to wined3d; SWG on Mac uses d9mt (Direct3D 9 to Metal)." ;;
+        MOUSE_SPEED=*)
+          val="${line#MOUSE_SPEED=}"
+          if valid_mouse_speed "$val"; then
+            INST_MOUSE_SPEED="$(canonical_mouse_speed "$val")"
+          else
+            warn "SWGL on Mac's mouse-look speed is not valid, so it stays at $INST_MOUSE_SPEED."
+          fi
+          ;;
+        RETINA=*|FPS_HUD=*|GAME_MODE=*|DEBUG=*|D3D9=*)
+          key="${line%%=*}"
+          log "ignored an unknown $key value in SWGL on Mac's settings.conf" ;;
+      esac
+    done <"$SWGL_SETTINGS"
+  elif [ -e "$SWGL_SETTINGS" ]; then
+    warn "SWGL on Mac's settings can't be read, so the default ones are used."
+  fi
+
+  # The settings SWGL on Mac last wrote into options.cfg, for example "retina=on baseline=d9mt-1 mouse=1"
+  applied="$SWGL_SUPPORT/Prefix/.swgl-applied"
+  if [ -f "$applied" ] && [ -r "$applied" ]; then
+    retina="$(tr ' \r' '\n\n' <"$applied" | sed -n 's/^retina=//p' | sed -n 1p)"
+    case "$retina:$INST_RETINA" in
+      on:false|off:true)
+        warn "Your SWGL on Mac Retina setting had a pending change; if the game picture size looks off, adjust resolution in the game's options." ;;
+    esac
+  fi
+}
+
+# Free KiB on the volume of <path>, and its device. A device name can have spaces, so count from the "NN%" field.
+df_free_kb() {
+  df -Pk "$1" 2>/dev/null | awk 'NR == 2 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+%$/) { print $(i - 1); exit } }'
+}
+df_device() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }
+
+# copy_swgl_game <stage folder>: an independent copy of SWGL on Mac's game folder. On one APFS volume it
+# is a clone, which takes no time or space. Across volumes "cp -c" would make a full copy without a word,
+# so that goes through the free space check too.
+copy_swgl_game() {
+  local stage=$1 need free link target real_stage
+  mkdir "$stage" || die "Could not create $stage."
+  if ! { [ "$(uname -s)" = "Darwin" ] && [ "$(df_device "$SWGL_GAME/.")" = "$(df_device "$SERVERS_DIR")" ] &&
+    run cp -c -R -P "$SWGL_GAME/." "$stage" 2>>"$LOGFILE"; }; then
+    rm -rf "$stage"
+    need="$(du -sk "$SWGL_GAME/." 2>/dev/null | awk 'NR == 1 { print $1 }' || true)"
+    free="$(df_free_kb "$SERVERS_DIR" || true)"
+    valid_nonneg_int "$need" && valid_nonneg_int "$free" || die "Could not check the free disk space for the game files."
+    if [ "$free" -lt $((need + 1048576)) ]; then
+      die "Not enough free disk space to copy SWGL on Mac game files ($(((need + 1048576) / 1048576 + 1)) GB needed, $((free / 1048576)) GB free). Use Link Existing Folder instead."
+    fi
+    mkdir "$stage" || die "Could not create $stage."
+    run cp -R -P "$SWGL_GAME/." "$stage" 2>>"$LOGFILE" || die "Could not copy the game files from SWGL on Mac."
+  fi
+
+  # Through a link that leaves the copy, the new server would change files outside it, the original
+  # install's too
+  real_stage="$(cd "$stage" && pwd -P)"
+  while IFS= read -r -d '' link; do
+    target="$(readlink -f "$link" 2>/dev/null || true)"
+    case "$target" in "$real_stage"/*) continue ;; esac
+    rm -f "$link" || die "Could not remove the link ${link#"$stage/"} from the copied game files."
+    warn "Left out ${link#"$stage/"}: it is a link that doesn't lead to a file in the game folder."
+  done < <(find "$stage" -type l -print0 2>/dev/null)
+}
+
+cmd_migrate_swgl() {
+  local name="SWG Legends" id sdir stage d3dx9_cache
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) [ $# -ge 2 ] && [ -n "$2" ] || die "--name requires a non-empty value"; name=$2; shift 2 ;;
+      *) die "Unknown option for migrate-swgl: $1" ;;
+    esac
+  done
+  [ -d "$SWGL_GAME" ] && [ -r "$SWGL_GAME" ] || die "No readable SWGL on Mac game folder at $SWGL_GAME."
+
+  init_logfile
+  load_app_json   # an invalid app.json fails here, not after the copy
+  id="$(reserve_server_slug "$name")" || die "Could not create a server folder in $SERVERS_DIR."
+  sdir="$(server_dir "$id")"
+  # prepare_prefix_locked writes instance.json last: until then a failure removes the whole folder
+  [ -n "$DRY" ] || PENDING_SERVER_DIR="$sdir"
+  lock_acquire "$(server_lock "$id")"
+
+  reset_instance_vars
+  INST_ID="$id"
+  INST_NAME="$name"
+  INST_SOURCE="installer"
+  INST_DRIVER="d9mt"
+  INST_D9MT_VRAM="unlimited"   # as in SWGL on Mac's d9mt.conf
+  INST_CREATED_AT="$(utc_now)"
+  import_swgl_settings
+
+  phase 1
+  step "Copying game files from SWGL on Mac"
+  if [ -n "$DRY" ]; then
+    echo "[dry-run] copy $SWGL_GAME -> $sdir/game"
+    detect_entry_points "$SWGL_GAME"
+  else
+    stage="$sdir/.game-import.$$"
+    copy_swgl_game "$stage"
+    mv "$stage" "$sdir/game" || die "Could not move the game files into $sdir."
+    detect_entry_points "$sdir/game"
+  fi
+  INST_LAUNCHER_EXE="$DETECTED_LAUNCHER"
+  if [ -n "$DETECTED_CLIENT" ]; then
+    INST_HAS_DIRECT="true"
+    INST_DIRECT_EXE="$DETECTED_CLIENT"
+  fi
+
+  d3dx9_cache="$DOWNLOADS_DIR/d3dx9/d3dx9_31.dll"
+  if [ -f "$SWGL_D3DX9_CACHE" ] && [ "$(sha256_file "$SWGL_D3DX9_CACHE")" = "$D3DX9_31_SHA256" ] &&
+    { [ ! -f "$d3dx9_cache" ] || [ "$(sha256_file "$d3dx9_cache")" != "$D3DX9_31_SHA256" ]; }; then
+    copy_atomic "$SWGL_D3DX9_CACHE" "$d3dx9_cache" 644 || log "could not reuse SWGL on Mac's d3dx9_31.dll"
+  fi
+
+  prepare_prefix_locked
+  PENDING_SERVER_DIR=""
+
+  lock_acquire "$APP_LOCK"
+  load_app_json
+  APP_ACTIVE_SERVER="$id"
+  APP_SWGL_DISMISSED="true"
+  write_app_json
+  lock_release "$APP_LOCK"
+  close_server
+
+  echo "id=$id"
+  echo "@done Migrated $INST_NAME from SWGL on Mac. Your original SWGL on Mac install was not modified; you may need to sign in once in the launcher."
 }
 
 cmd_run_installer() {
@@ -2659,9 +2997,35 @@ cmd_run_installer() {
   echo "@done Installer finished for $id."
 }
 
+# launch_jar_launcher <entry path> <host path> <main class> <working folder> [args...]: replaces this
+# process with the server launcher in native Java, and doesn't return outside a dry run
+launch_jar_launcher() {
+  local target_exe=$1 host_exe=$2 main_class=$3 host_cwd=$4 bin_dir logdir java_home java_args
+  shift 4
+  bin_dir="$(server_runtime "$INST_ID")/bin"
+  logdir="$(server_logs "$INST_ID")"
+  java_home="$(jre8_home)"
+  java_args=(-Xdock:name="$INST_NAME" -Xdock:icon="$RES/AppIcon.icns" -Dfile.encoding=UTF-8)
+  # Java takes the home folder from the user account, not from $HOME
+  [ -z "$ROOT" ] || java_args+=(-Duser.home="$H")
+  java_args+=(-cp "$host_exe" "$main_class" ${1+"$@"})
+
+  phase 4
+  step "Launching $INST_NAME ($target_exe via Java 8)"
+  if [ -n "$DRY" ]; then
+    echo "[dry-run] ${java_home:-$JRE8_DIR/Contents/Home}/bin/java ${java_args[*]}"
+    return 0
+  fi
+  mkdir -p "$logdir"
+  cd "$host_cwd" || die "The launcher's folder can't be opened: $host_cwd"
+  case ":$PATH:" in *":$bin_dir:"*) ;; *) PATH="$bin_dir:$PATH" ;; esac
+  export PATH HOME="$H"
+  exec "$java_home/bin/java" "${java_args[@]}" </dev/null >>"$logdir/launcher.log" 2>&1
+}
+
 cmd_launch() {
   local id="${1:-}" force_direct=0 target_exe="" target_cwd="" mode="launcher"
-  local target_args=() gpath prefix win_exe host_cwd
+  local target_args=() gpath prefix win_exe host_exe host_cwd main_class=""
   [ -n "$id" ] || die "Usage: swg.sh launch <id> [--direct]"
   shift
   while [ $# -gt 0 ]; do
@@ -2695,6 +3059,14 @@ cmd_launch() {
 
   prepare_prefix_locked
 
+  host_exe="$(to_host_path "$target_exe" "$gpath" "$prefix")"
+  if [ "$mode" = "launcher" ] && main_class="$(jar_launcher_main_class "$host_exe")"; then
+    # Java splits its class path at colons
+    case "$host_exe" in *:*) die "Java can't open a launcher whose path has a colon: $host_exe" ;; esac
+    ensure_jre8
+    write_jar_launcher_shims "$host_exe"
+  fi
+
   INST_LAST_PLAYED_AT="$(utc_now)"
   write_instance
   close_server
@@ -2703,11 +3075,14 @@ cmd_launch() {
   if [ -n "$target_cwd" ]; then
     host_cwd="$(to_host_path "$target_cwd" "$gpath" "$prefix")"
   else
-    local host_exe
-    host_exe="$(to_host_path "$target_exe" "$gpath" "$prefix")"
     host_cwd="${host_exe%/*}"
   fi
   [ -d "$host_cwd" ] || host_cwd="$gpath"
+
+  if [ -n "$main_class" ]; then
+    launch_jar_launcher "$target_exe" "$host_exe" "$main_class" "$host_cwd" ${target_args[@]+"${target_args[@]}"}
+    return 0
+  fi
 
   phase 4
   step "Launching $INST_NAME ($target_exe)"
@@ -2721,7 +3096,7 @@ cmd_launch() {
 
 # --- Dispatch
 cmd="${1:-}"
-[ -n "$cmd" ] || { echo "usage: swg.sh <status|setup-engine|assemble-gamemode|app-set|server-list|server-create|server-inspect|server-update|server-set|server-remove|reset-prefix|scan-executables|run-installer|link-folder|launch> [args...]" >&2; exit 2; }
+[ -n "$cmd" ] || { echo "usage: swg.sh <status|setup-engine|assemble-gamemode|app-set|server-list|server-create|server-inspect|server-update|server-set|server-remove|reset-prefix|scan-executables|run-installer|link-folder|migrate-swgl|launch> [args...]" >&2; exit 2; }
 shift
 
 case "$cmd" in
@@ -2739,6 +3114,7 @@ case "$cmd" in
   scan-executables) cmd_scan_executables ${1+"$@"} ;;
   run-installer) cmd_run_installer ${1+"$@"} ;;
   link-folder) cmd_link_folder ${1+"$@"} ;;
+  migrate-swgl) cmd_migrate_swgl ${1+"$@"} ;;
   launch) cmd_launch ${1+"$@"} ;;
   *) echo "@error Unknown command: $cmd"; exit 2 ;;
 esac
