@@ -279,6 +279,11 @@ enum SelfTest {
       return 1
     }
 
+    guard swglStatusWorks() else {
+      fputs("self-test failed: SWGL on Mac detection in SystemStatus\n", stderr)
+      return 1
+    }
+
     guard arm64StatusWorks() else {
       fputs("self-test failed: ARM64 SystemStatus\n", stderr)
       return 1
@@ -324,6 +329,16 @@ enum SelfTest {
 
     print("self-test ok (channel=\(Updates.isDevBuild ? "dev" : "release"))")
     return 0
+  }
+
+  private static func swglStatusWorks() -> Bool {
+    let detected = SystemStatus.parse(
+      "swgl_detected=yes\nswgl_game_path=/tmp/SWGLonMac/Game\nswgl_has_settings=yes"
+    )
+    let absent = SystemStatus.parse("version=0.1.0")
+    let no = SystemStatus.parse("swgl_detected=no\nswgl_game_path=\nswgl_has_settings=no")
+    return detected.swglDetected && detected.swglGamePath == "/tmp/SWGLonMac/Game" && detected.swglHasSettings
+      && [absent, no].allSatisfy { !$0.swglDetected && $0.swglGamePath.isEmpty && !$0.swglHasSettings }
   }
 
   private static let arm64Status = """
