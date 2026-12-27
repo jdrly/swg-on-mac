@@ -12,7 +12,7 @@
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
 #   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll arm64-staging
-#   arm64-engine protocol-and-self
+#   arm64-engine protocol-and-self swgl-migration jar-launcher
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -24,7 +24,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll arm64-staging arm64-engine protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll arm64-staging arm64-engine protocol-and-self swgl-migration jar-launcher"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -97,7 +97,7 @@ export SWG_ON_MAC_ROOT="$ROOT/root"
 export PATH="$ROOT/stand-ins:$PATH"
 export SWG_ON_MAC_MACOS_VERSION="26.4"
 unset SWG_ON_MAC_DRY_RUN SWG_ON_MAC_ENGINE_ID SWG_ON_MAC_ENGINE_ARCH SWG_ON_MAC_D3DX9_SHA256 SWG_ON_MAC_LSREGISTER
-unset SWG_ON_MAC_ARM64_COMPONENTS SWG_ON_MAC_ARM64_STANDIN SWG_ON_MAC_COMPONENTS_DIR SWG_ON_MAC_PREBUILT_LOCK
+unset SWG_ON_MAC_JRE_HOME SWG_ON_MAC_ARM64_COMPONENTS SWG_ON_MAC_ARM64_STANDIN SWG_ON_MAC_COMPONENTS_DIR SWG_ON_MAC_PREBUILT_LOCK
 unset SWG_ON_MAC_CACHE_DIR SWG_ON_MAC_REQUIRE_DRIVERS FEX_HARDWARE_TSO FEX_APP_DATA_LOCATION
 unset WINEMSYNC D9MT_STATE_CACHE D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_SEED
 
@@ -2012,6 +2012,485 @@ fx_protocol_and_self() {
   /bin/bash "$SWG_SH" server-remove "$id" --delete-game >/dev/null
 }
 
+# --- Group 16: swgl-migration (a stand-in SWGL on Mac install in a sandbox of its own)
+FX_MG_ID=""
+fx_mg_plant() {
+  rm -rf "$FX_MG_SWGL"
+  mkdir -p "$FX_MG_GAME/sub dir" "$FX_MG_SWGL/Prefix"
+  printf 'MZlauncher' >"$FX_MG_GAME/SWGLegendsLauncher.exe"
+  printf 'MZsetup' >"$FX_MG_GAME/SwgClientSetup_r.exe"
+  printf 'MZclient' >"$FX_MG_GAME/SwgClient_r.exe"
+  printf 'screenWidth=3024\n' >"$FX_MG_GAME/options.cfg"
+  printf 'hidden' >"$FX_MG_GAME/.patch-state"
+  printf 'tre' >"$FX_MG_GAME/sub dir/bottom one.tre"
+  printf '#!/bin/sh\n' >"$FX_MG_GAME/tool.sh"
+  chmod 755 "$FX_MG_GAME/tool.sh"
+  chmod 600 "$FX_MG_GAME/.patch-state"
+}
+# fx_mg_migrate: OUT is its output, FX_MG_ID the new server
+fx_mg_migrate() {
+  local rc=0
+  OUT="$(trap - ERR; /bin/bash "$SWG_SH" migrate-swgl 2>&1)" || rc=$?
+  FX_MG_ID="$(sed -n 's/^id=//p' <<<"$OUT")"
+  return "$rc"
+}
+# fx_mg_mac: as on macOS, with the stand-ins for cp, df and du
+fx_mg_mac() {
+  : >"$ROOT/mg-cp.log"
+  PATH="$ROOT/mg-bin:$MAC_PATH" fx_mg_migrate
+}
+# fx_mg_refused <what> <text>: like refuses, for fx_mg_mac, and nothing of the new server is left
+fx_mg_refused() {
+  local rc=0
+  fx_mg_mac || rc=$?
+  check "$1: refused" test "$rc" -ne 0
+  check "$1: says why" grep -q "^@error .*$2" <<<"$OUT"
+  check "$1: no server folder left" fx_mg_no_servers
+}
+fx_mg_no_servers() { [ -z "$(find "$APP_SUP/servers" -mindepth 1 2>/dev/null)" ]; }
+fx_mg_remove() { /bin/bash "$SWG_SH" server-remove "$FX_MG_ID" --delete-game >/dev/null; }
+# fx_mg_settings <printf format of settings.conf> [retina= of .swgl-applied]
+fx_mg_settings() {
+  # shellcheck disable=SC2059 # the callers write line endings in the format
+  printf "$1" >"$FX_MG_SWGL/settings.conf"
+  rm -f "$FX_MG_SWGL/Prefix/.swgl-applied"
+  [ $# -lt 2 ] || printf 'retina=%s baseline=d9mt-1 mouse=1\n' "$2" >"$FX_MG_SWGL/Prefix/.swgl-applied"
+}
+# fx_mg_has <key=value...>: the migrated server's server-inspect has each line
+fx_mg_has() {
+  local insp line
+  insp="$(/bin/bash "$SWG_SH" server-inspect "$FX_MG_ID")"
+  for line in "$@"; do
+    grep -qxF -- "$line" <<<"$insp" || { echo "  no $line" >&2; return 1; }
+  done
+}
+# fx_mg_status <detected> <game path> <has settings>
+fx_mg_status() {
+  [ "$(/bin/bash "$SWG_SH" status | grep '^swgl_')" = "swgl_detected=$1
+swgl_game_path=$2
+swgl_has_settings=$3" ]
+}
+# fx_mg_files <dir>: each file's mode, checksum and path
+fx_mg_files() {
+  (cd "$1" && find . -type f -exec ls -ld {} + | awk '{ print $1, $5 }' | LC_ALL=C sort &&
+    find . -type f -exec cksum {} + | LC_ALL=C sort)
+}
+# Everything of SWGL on Mac's, with times, owners and links
+fx_mg_source() {
+  (cd "$SWG_ON_MAC_ROOT/home/Library" && find "Application Support/SWGLonMac" Caches/SWGLonMac -exec ls -ldn {} + | LC_ALL=C sort)
+  fx_mg_files "$FX_MG_SWGL"
+}
+
+fx_swgl_migration() {
+  local -x SWG_ON_MAC_ROOT="$ROOT/mg-root"
+  local -x FX_DF_GAME="/dev/disk3s5" FX_DF_SERVERS="/dev/disk3s5" FX_DF_FREE=99999999 FX_DU_KB="" FX_CP_CLONE_FAILS=""
+  local lib="$SWG_ON_MAC_ROOT/home/Library"
+  local APP_SUP="$lib/Application Support/SWG on Mac" CACHES="$lib/Caches/SWG on Mac" LOGS="$lib/Logs/SWG on Mac"
+  local FX_MG_SWGL="$lib/Application Support/SWGLonMac"
+  local FX_MG_GAME="$FX_MG_SWGL/Game"
+  local MAC_PATH before game id wine free value zip_path z secret pwned="$ROOT/mg-pwned"
+  mkdir -p "$SWG_ON_MAC_ROOT" "$ROOT/mg-bin" "$ROOT/mg-outside"
+  plant_mac_bin
+  plant_stub_engine
+  plant_stub_d3dx9
+
+  cat >"$ROOT/mg-bin/df" <<'EOF'
+#!/bin/bash
+case "$2" in */SWGLonMac/*) dev=$FX_DF_GAME ;; *) dev=$FX_DF_SERVERS ;; esac
+[ -n "$dev" ] || exit 1
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "$dev 99999999 1 $FX_DF_FREE 1% /"
+EOF
+  printf '#!/bin/bash\n[ -n "$FX_DU_KB" ] || exec /usr/bin/du "$@"\nprintf "%%s\\t%%s\\n" "$FX_DU_KB" "$2"\n' >"$ROOT/mg-bin/du"
+  # A clone that fails leaves a part of the files behind
+  cat >"$ROOT/mg-bin/cp" <<EOF
+#!/bin/bash
+echo "\$*" >>"$ROOT/mg-cp.log"
+if [ "\$1" = -c ]; then
+  shift
+  if [ -n "\$FX_CP_CLONE_FAILS" ]; then
+    for dst in "\$@"; do :; done
+    echo partial >"\$dst/partial-clone"
+    exit 1
+  fi
+fi
+exec /bin/cp "\$@"
+EOF
+  chmod 755 "$ROOT/mg-bin/df" "$ROOT/mg-bin/du" "$ROOT/mg-bin/cp"
+
+  # Detection and dismissal
+  check "status: no SWGLonMac" fx_mg_status no "" no
+  refuses "migrate-swgl without SWGLonMac" "No readable SWGL on Mac game folder" /bin/bash "$SWG_SH" migrate-swgl
+  mkdir -p "$FX_MG_GAME"
+  printf 'tre' >"$FX_MG_GAME/bottom.tre"
+  check "status: a Game folder without an .exe" fx_mg_status no "" no
+  fx_mg_plant
+  check "status: a game without settings.conf" fx_mg_status yes "$FX_MG_GAME" no
+  fx_mg_settings 'RETINA=on\n'
+  check "status: a game with settings.conf" fx_mg_status yes "$FX_MG_GAME" yes
+  printf '{ "schemaVersion": 1, "checkForUpdates": false }\n' >"$APP_SUP/app.json"
+  check "status: an app.json from before the migration loads" fx_mg_status yes "$FX_MG_GAME" yes
+  refuses "app-set swglMigrationDismissed maybe" "swglMigrationDismissed must be true or false" \
+    /bin/bash "$SWG_SH" app-set swglMigrationDismissed maybe
+  /bin/bash "$SWG_SH" app-set swglMigrationDismissed true >/dev/null
+  check "status: dismissed" fx_mg_status no "" no
+  check "dismissing keeps the other app settings" grep -q '"checkForUpdates": false' "$APP_SUP/app.json"
+  /bin/bash "$SWG_SH" app-set swglMigrationDismissed false >/dev/null
+  check "status: dismissal taken back" fx_mg_status yes "$FX_MG_GAME" yes
+  FX_MG_ID="$(/bin/bash "$SWG_SH" link-folder --path "$FX_MG_GAME" | sed -n 's/^id=//p')"
+  check "status: linked to the same folder" fx_mg_status no "" no
+  check "link-folder takes SwgClient_r.exe, not SwgClientSetup_r.exe" \
+    fx_mg_has direct_client_executable=SwgClient_r.exe launcher_executable=SWGLegendsLauncher.exe
+  /bin/bash "$SWG_SH" server-remove "$FX_MG_ID" >/dev/null
+  check "status: the linked server is removed" fx_mg_status yes "$FX_MG_GAME" yes
+
+  # The source stays as it is, and links can't lead out of the copy
+  ln -s "sub dir/bottom one.tre" "$FX_MG_GAME/inner-link"
+  ln -s ../Prefix "$FX_MG_GAME/outer-link"
+  ln -s "$ROOT/mg-outside" "$FX_MG_GAME/sub dir/outer-link"
+  ln -s "$FX_MG_GAME/options.cfg" "$FX_MG_GAME/original-link"
+  mkdir -p "$lib/Caches/SWGLonMac/d3dx9"
+  mv "$CACHES/downloads/d3dx9/d3dx9_31.dll" "$lib/Caches/SWGLonMac/d3dx9/"
+  before="$(fx_mg_source)"
+
+  value="$(fx_tree)"
+  check "dry run succeeds" fx_dry migrate-swgl
+  check "dry run writes nothing" test "$(fx_tree)" = "$value"
+
+  check "migrate-swgl succeeds" fx_mg_migrate
+  game="$APP_SUP/servers/$FX_MG_ID/game"
+  check "migrate-swgl: id and @done" test "$FX_MG_ID" = swg-legends -a "$(grep -c '^@done ' <<<"$OUT")" = 1
+  check "migrate-swgl: SWGL on Mac's folders are as before" test "$(fx_mg_source)" = "$before"
+  check "migrate-swgl: the copy has the same files, dotfiles and modes" test "$(fx_mg_files "$game")" = "$(fx_mg_files "$FX_MG_GAME")"
+  check_fail "migrate-swgl: the copy is independent" test "$game/options.cfg" -ef "$FX_MG_GAME/options.cfg"
+  check "migrate-swgl: a relative link inside the game folder stays" test "$(readlink "$game/inner-link")" = "sub dir/bottom one.tre"
+  for value in outer-link "sub dir/outer-link" original-link; do
+    check "migrate-swgl: $value is left out" test ! -e "$game/$value" -a ! -L "$game/$value"
+    check "migrate-swgl: $value gets a warning" grep -qF "@warn Left out $value:" <<<"$OUT"
+  done
+  check "migrate-swgl: takes SwgClient_r.exe, not SwgClientSetup_r.exe" fx_mg_has source=installer driver=d9mt \
+    direct_client_executable=SwgClient_r.exe direct_client_enabled=false launcher_executable=SWGLegendsLauncher.exe \
+    d9mt_videoMemoryProfile=unlimited prefix_state=ready
+  check "migrate-swgl: SWGL on Mac's d3dx9_31.dll is reused" \
+    cmp -s "$lib/Caches/SWGLonMac/d3dx9/d3dx9_31.dll" "$APP_SUP/servers/$FX_MG_ID/prefix/drive_c/windows/system32/d3dx9_31.dll"
+  check "migrate-swgl: nothing is downloaded" test ! -s "$ROOT/started.txt"
+  check "migrate-swgl: the server is active" grep -q '"activeServerId": "swg-legends"' "$APP_SUP/app.json"
+  check "migrate-swgl: dismisses the offer" grep -q '"swglMigrationDismissed": true' "$APP_SUP/app.json"
+  check "migrate-swgl: status no longer offers it" fx_mg_status no "" no
+
+  # The Java launcher's logs go through the collector's redaction
+  id="$FX_MG_ID"
+  printf 'username=secondpilot\n' >"$game/launchersettings.ini"
+  mkdir -p "$LOGS/servers/$id"
+  cat >"$LOGS/servers/$id/launcher.log" <<'EOF'
+launcher started
+signed in as secondpilot from /Users/testalice/Games, mail pilot@example.com
+request: {"password": "Launcher Secret 1"} token=LauncherToken2
+username=thirdpilot
+EOF
+  cat >"$LOGS/servers/$id/wine-shim.log" <<'EOF'
+wine-wrapper: started
+login secondpilot password=ShimSecret3 mail shim@example.com /Users/testalice/x
+EOF
+  mkdir "$ROOT/mg-zip"
+  zip_path="$(SWG_COLLECT_USER=testalice SWG_COLLECT_FULLNAME="Alice Example" SWG_COLLECT_HOSTNAMES=Alices-Mac \
+    /bin/bash "$COLLECT_SH" "$ROOT/mg-zip")"
+  unzip -q "$zip_path" -d "$ROOT/mg-zip/out"
+  z="$(echo "$ROOT/mg-zip/out"/*)/servers/$id/logs"
+  check "collect-logs: launcher.log" grep -qx 'signed in as ACCOUNT from /Users/USER/Games, mail EMAIL' "$z/launcher.log"
+  check "collect-logs: wine-shim.log" grep -qx 'login ACCOUNT password=REDACTED mail EMAIL /Users/USER/x' "$z/wine-shim.log"
+  for secret in secondpilot thirdpilot testalice example.com "Launcher Secret 1" LauncherToken2 ShimSecret3; do
+    check "collect-logs: no '$secret' in the zip" lacks -r -i -F -- "$secret" "$ROOT/mg-zip/out"
+  done
+  check "collect-logs: the leak check leaves nothing out" test -z "$(find "$ROOT/mg-zip/out" -name left-out.txt)"
+  fx_mg_remove
+
+  # settings.conf is read as text
+  rm "$FX_MG_GAME/outer-link" "$FX_MG_GAME/sub dir/outer-link" "$FX_MG_GAME/original-link"
+  fx_mg_settings '# RETINA=on\r\n\r\nRETINA=off\r\nFPS_HUD=on\r\nGAME_MODE=off\r\nDEBUG=on\r\nD3D9=wined3d\r\nMOUSE_SPEED=1.75'
+  fx_mg_migrate
+  check "settings: CRLF, comments and no newline at the end" \
+    fx_mg_has retinaMode=false metalHud=true gameMode=false debugLogging=true driver=d9mt mouseLookSpeed=1.75
+  check "settings: wined3d gets a warning" grep -q '^@warn .*wined3d.*d9mt' <<<"$OUT"
+  fx_mg_remove
+  fx_mg_settings 'RETINA=off\nRETINA=on\nFPS_HUD=on\nFPS_HUD=off\nGAME_MODE=off\nGAME_MODE=on\nDEBUG=on\nDEBUG=off\nD3D9=d9mt\nMOUSE_SPEED=2.500000\n' on
+  fx_mg_migrate
+  check "settings: LF, the last value counts, 2.500000 is 2.5" \
+    fx_mg_has retinaMode=true metalHud=false gameMode=true debugLogging=false mouseLookSpeed=2.5
+  check "settings: nothing to warn about" lacks '^@warn .*SWGL on Mac' <<<"$OUT"
+  fx_mg_remove
+
+  fx_mg_settings 'MOUSE_SPEED=99\n'
+  fx_mg_migrate
+  check "settings: an invalid mouse speed stays 1.0" fx_mg_has mouseLookSpeed=1.0
+  check "settings: an invalid mouse speed gets a warning" grep -q '^@warn .*mouse-look speed is not valid.*1\.0' <<<"$OUT"
+  fx_mg_remove
+
+  fx_mg_settings "RETINA=\$(touch $pwned)\nFPS_HUD=\`touch $pwned\`\nMOUSE_SPEED=\$(touch $pwned)\nGAME_MODE=off; touch $pwned\ntouch $pwned\n"
+  fx_mg_migrate
+  check "settings: shell code doesn't run" test ! -e "$pwned"
+  check "settings: shell code is no value" fx_mg_has retinaMode=true metalHud=false gameMode=true mouseLookSpeed=1.0
+  fx_mg_remove
+  /bin/bash "$FX_MG_SWGL/settings.conf" 2>/dev/null
+  check "settings: control: as a script it would run" test -e "$pwned"
+
+  while read -r value free; do
+    fx_mg_settings "RETINA=$value\n" "$free"
+    fx_mg_migrate
+    check "settings: RETINA=$value after retina=$free: a warning" grep -q '^@warn .*Retina setting had a pending change' <<<"$OUT"
+    check "settings: RETINA=$value after retina=$free: options.cfg is as it was" \
+      cmp -s "$FX_MG_GAME/options.cfg" "$APP_SUP/servers/$FX_MG_ID/game/options.cfg"
+    fx_mg_remove
+  done <<'EOF'
+off on
+on off
+EOF
+  rm "$FX_MG_SWGL/settings.conf" "$FX_MG_SWGL/Prefix/.swgl-applied"
+
+  # The clone, and the copy when there is none. FX_DF_FREE is in KiB.
+  FX_DF_FREE=1
+  check "clone: succeeds, whatever space is free" fx_mg_mac
+  check "clone: made with cp -c, no second copy" test "$(grep -c -- "-R -P .*SWGLonMac/Game/\." "$ROOT/mg-cp.log")" = 1 -a \
+    "$(grep -c -- "^-c -R -P .*SWGLonMac/Game/\." "$ROOT/mg-cp.log")" = 1
+  check "clone: has the files" test "$(fx_mg_files "$APP_SUP/servers/$FX_MG_ID/game")" = "$(fx_mg_files "$FX_MG_GAME")"
+  fx_mg_remove
+  FX_CP_CLONE_FAILS=1
+  fx_mg_refused "a failed clone and a full disk" "Not enough free disk space"
+  FX_DF_FREE=99999999
+  check "a failed clone: copied instead" fx_mg_mac
+  check "a failed clone: the copy has the files and nothing of the clone" \
+    test "$(fx_mg_files "$APP_SUP/servers/$FX_MG_ID/game")" = "$(fx_mg_files "$FX_MG_GAME")"
+  fx_mg_remove
+  FX_CP_CLONE_FAILS=""
+
+  FX_DF_SERVERS="/dev/disk 9"
+  FX_DU_KB=4194304   # 4 GiB, and 1 GiB has to stay free
+  FX_DF_FREE=5242879
+  fx_mg_refused "another volume, 1 KiB short" "(5 GB needed, 4 GB free)"
+  check "another volume: no clone is tried" lacks '^-c' "$ROOT/mg-cp.log"
+  FX_DF_FREE=5242880
+  check "another volume, just enough space: copied" fx_mg_mac
+  fx_mg_remove
+  FX_DU_KB=""
+  FX_DF_FREE="-"
+  fx_mg_refused "df without a number" "Could not check the free disk space"
+  FX_DF_GAME="" FX_DF_SERVERS=""
+  fx_mg_refused "df without output" "Could not check the free disk space"
+  check "df without output: no clone is tried" lacks '^-c' "$ROOT/mg-cp.log"
+
+  # A failure after the copy removes it too
+  wine="$APP_SUP/engines/cx-26.3.0-8-x86_64/bin/wine"
+  mv "$wine" "$ROOT/mg-wine"
+  printf '#!/bin/bash\nexit 1\n' >"$wine"
+  chmod 755 "$wine"
+  refuses "wineboot fails" "Wine could not initialize prefix" /bin/bash "$SWG_SH" migrate-swgl
+  check "wineboot fails: no server folder left" fx_mg_no_servers
+  mv "$ROOT/mg-wine" "$wine"
+
+  # Another d3dx9_31.dll in SWGL on Mac's cache is no substitute for the download
+  rm "$CACHES/downloads/d3dx9/d3dx9_31.dll"
+  echo another >"$lib/Caches/SWGLonMac/d3dx9/d3dx9_31.dll"
+  mkdir "$ROOT/mg-no-net"
+  printf '#!/bin/bash\nexit 6\n' >"$ROOT/mg-no-net/curl"
+  chmod 755 "$ROOT/mg-no-net/curl"
+  refuses "an unverified d3dx9_31.dll isn't reused" "Could not download and verify d3dx9_31.dll" \
+    env PATH="$ROOT/mg-no-net:$PATH" /bin/bash "$SWG_SH" migrate-swgl
+  check "an unverified d3dx9_31.dll: no server folder left" fx_mg_no_servers
+}
+
+# --- Group 17: jar-launcher
+# fx_jl_swg <swg.sh args>: with the stub java
+fx_jl_swg() { SWG_ON_MAC_JRE_HOME="$ROOT/jl-java" /bin/bash "$SWG_SH" "$@"; }
+# fx_jl_exe <.exe> <printf format of its manifest>: a real JAR behind a start that isn't one
+fx_jl_exe() {
+  rm -rf "$ROOT/jl-jar"
+  mkdir -p "$ROOT/jl-jar/META-INF" "$ROOT/jl-jar/launcher"
+  # shellcheck disable=SC2059 # the callers write line endings in the format
+  printf "$2" >"$ROOT/jl-jar/META-INF/MANIFEST.MF"
+  printf 'class' >"$ROOT/jl-jar/launcher/Main.class"
+  (cd "$ROOT/jl-jar" && zip -q -r launcher.jar META-INF launcher)
+  { printf 'MZ%0510d' 0; cat "$ROOT/jl-jar/launcher.jar"; } >"$1"
+}
+# fx_jl_wine <what> <program> [launch args]: the server starts it in Wine, and no Java
+fx_jl_wine() {
+  local what=$1 program=$2
+  shift 2
+  : >"$ROOT/jl-java.log"
+  rm -f "$LOGS/servers/$FX_JL_ID/effective-env.txt"
+  fx_jl_swg launch "$FX_JL_ID" ${1+"$@"} >/dev/null
+  check "$what: Wine runs it" grep -qx "target=$program" "$LOGS/servers/$FX_JL_ID/effective-env.txt"
+  check "$what: Java doesn't" test ! -s "$ROOT/jl-java.log"
+}
+# fx_jl_shim <mode> <args...>: the wine shim runs them in that mode and prints nothing
+fx_jl_shim() {
+  local mode=$1 out logs="$LOGS/servers/$FX_JL_ID"
+  shift
+  rm -f "$logs/effective-env.txt"
+  : >"$ROOT/stub-wine-trace.log"
+  out="$("$FX_JL_BIN/wine" "$@" 2>&1)" && [ -z "$out" ] &&
+    grep -qx "mode=$mode" "$logs/effective-env.txt" &&
+    grep -qF "ARGS=$*" "$ROOT/stub-wine-trace.log"
+}
+# fx_jl_resumes <first bytes already there> <archive> <.part file> <swg.sh args>: whether curl went on
+# after them ("resume") or started again ("anew")
+fx_jl_resumes() {
+  local want=$1 from=$2 part=$3 have
+  shift 3
+  mkdir -p "${part%/*}"
+  rm -f "${part%.part}"
+  head -c 20 "$from" >"$part"
+  : >"$ROOT/jl-curl.log"
+  OUT="$(trap - ERR; PATH="$ROOT/jl-bin:$PATH" /bin/bash "$ROOT/jl-res/swg.sh" "$@" 2>&1)" || true
+  have=20
+  [ "$want" = resume ] || have=0
+  [ "$(cat "$ROOT/jl-curl.log")" = "$have" ] && cmp -s "$FX_JL_DOWNLOAD" "${part%.part}" && [ ! -e "$part" ]
+}
+
+fx_jar_launcher() {
+  local -x SWG_ON_MAC_ROOT="$ROOT/jl-root" FX_JL_DOWNLOAD=""
+  local lib="$SWG_ON_MAC_ROOT/home/Library"
+  local APP_SUP="$lib/Application Support/SWG on Mac" CACHES="$lib/Caches/SWG on Mac" LOGS="$lib/Logs/SWG on Mac"
+  local game="$ROOT/jl-game" exe="$ROOT/jl-game/SWGLegendsLauncher.exe" res="$ROOT/jl-res"
+  local FX_JL_ID FX_JL_BIN out before n jre gz xz name
+  mkdir -p "$SWG_ON_MAC_ROOT" "$game" "$ROOT/jl-java/bin" "$ROOT/jl-bin" "$res"
+  plant_stub_engine
+  plant_stub_d3dx9
+  # With jl-restart there, it does what the launcher does after updating itself
+  cat >"$ROOT/jl-java/bin/java" <<EOF
+#!/bin/bash
+log="$ROOT/jl-java.log"
+{
+  echo "start"
+  echo "cwd=\$PWD"
+  echo "home=\$HOME"
+  echo "path=\$PATH"
+  for a in "\$@"; do echo "arg=\$a"; done
+} >>"\$log"
+echo "java output"
+if [ -e "$ROOT/jl-restart" ]; then
+  rm "$ROOT/jl-restart"
+  SWGLegendsLauncher.exe
+  sleep 3
+fi
+echo "end" >>"\$log"
+EOF
+  chmod 755 "$ROOT/jl-java/bin/java"
+
+  # The manifest wraps the class name, as Java does after 72 bytes
+  fx_jl_exe "$exe" 'Manifest-Version: 1.0\r\nMain-Class: launc\r\n her.Main\r\nCreated-By: fixture\r\n\r\nName: other\r\nMain-Class: other.Main\r\n'
+  cp "$exe" "$game/SwgClient_r.exe"
+  FX_JL_ID="$(fx_jl_swg link-folder --path "$game" --name "SWG Legends" | sed -n 's/^id=//p')"
+  FX_JL_BIN="$APP_SUP/servers/$FX_JL_ID/runtime/bin"
+
+  before="$(fx_tree)"
+  out="$(SWG_ON_MAC_DRY_RUN=1 fx_jl_swg launch "$FX_JL_ID")"
+  check "dry run: names java and the class" grep -q "^\[dry-run\] $ROOT/jl-java/bin/java .* launcher\.Main$" <<<"$out"
+  check "dry run: writes nothing" test "$(fx_tree)" = "$before" -a ! -e "$ROOT/jl-java.log"
+
+  : >"$ROOT/stub-wine-trace.log"
+  out="$(fx_jl_swg launch "$FX_JL_ID")"
+  check "JAR in an .exe: java's arguments" test "$(grep '^arg=' "$ROOT/jl-java.log")" = "arg=-Xdock:name=SWG Legends
+arg=-Xdock:icon=$REPO/src/AppIcon.icns
+arg=-Dfile.encoding=UTF-8
+arg=-Duser.home=$SWG_ON_MAC_ROOT/home
+arg=-cp
+arg=$exe
+arg=launcher.Main"
+  check "JAR in an .exe: PATH starts with the shims" grep -q "^path=$FX_JL_BIN:" "$ROOT/jl-java.log"
+  check "JAR in an .exe: HOME is the sandbox's" grep -qxF "home=$SWG_ON_MAC_ROOT/home" "$ROOT/jl-java.log"
+  check "JAR in an .exe: runs in the launcher's folder" grep -qxF "cwd=$game" "$ROOT/jl-java.log"
+  check "JAR in an .exe: Wine doesn't run it" lacks 'ARGS=.*Launcher' "$ROOT/stub-wine-trace.log"
+  check "JAR in an .exe: java's output goes to launcher.log" grep -qx "java output" "$LOGS/servers/$FX_JL_ID/launcher.log"
+  check "JAR in an .exe: and not to the app" lacks "java output" <<<"$out"
+
+  # The shims
+  check "wine shim: SwgClient_r.exe is the game" fx_jl_shim game SwgClient_r.exe -- -s "ClientGame a=b c"
+  check "wine shim: S:\\SWGClient_r.exe is the game" fx_jl_shim game 'S:\SWGClient_r.exe'
+  check "wine shim: a client with a macOS path is the game" fx_jl_shim game "$game/SwgClient_r.exe"
+  check "wine shim: SwgClientSetup_r.exe isn't" fx_jl_shim launcher SwgClientSetup_r.exe
+  check "wine shim: another program isn't" fx_jl_shim launcher 'S:\SwgClient_r\Other.exe'
+  mv "$APP_SUP/servers/$FX_JL_ID/runtime/env" "$ROOT/jl-env"
+  n=0
+  out="$(trap - ERR; "$FX_JL_BIN/wine" SwgClient_r.exe 2>&1)" || n=$?
+  check "wine shim: an error keeps its exit status and prints nothing" test "$n" -ne 0 -a -z "$out"
+  check "wine shim: the error is in wine-shim.log" grep -q '^wine-wrapper: missing env file' "$LOGS/servers/$FX_JL_ID/wine-shim.log"
+  mv "$ROOT/jl-env" "$APP_SUP/servers/$FX_JL_ID/runtime/env"
+
+  : >"$ROOT/jl-java.log"
+  : >"$ROOT/jl-restart"
+  fx_jl_swg launch "$FX_JL_ID" >/dev/null
+  n=0
+  while [ "$(grep -c '^end$' "$ROOT/jl-java.log")" -lt 2 ] && [ "$n" -lt 150 ]; do
+    sleep 0.2
+    n=$((n + 1))
+  done
+  check "restart shim: the launcher opens again, after the first one ended" \
+    test "$(grep -xE 'start|end' "$ROOT/jl-java.log" | tr '\n' ' ')" = "start end start end "
+  check "restart shim: as the same launcher" test "$(grep -cxF "arg=$exe" "$ROOT/jl-java.log")" = 2
+
+  # Not for Java
+  fx_jl_wine "launch --direct" SwgClient_r.exe --direct
+  mkdir -p "$game/lib/jre"
+  fx_jl_wine "a launcher with its own lib/jre" SWGLegendsLauncher.exe
+  rm -r "${game:?}/lib"
+  fx_jl_exe "$exe" 'Manifest-Version: 1.0\r\nMain-Class: launcher.Main; rm -rf /\r\n\r\n'
+  fx_jl_wine "a Main-Class that is no class name" SWGLegendsLauncher.exe
+  fx_jl_exe "$exe" 'Manifest-Version: 1.0\r\n\r\nName: other\r\nMain-Class: other.Main\r\n'
+  fx_jl_wine "a Main-Class outside the main section" SWGLegendsLauncher.exe
+  printf 'MZlauncher' >"$exe"
+  fx_jl_wine "an .exe without a JAR" SWGLegendsLauncher.exe
+  fx_jl_exe "$exe" 'Main-Class: launcher.Main\n'
+
+  # Downloads: this swg.sh expects small archives, and curl continues after what is there
+  cat >"$ROOT/jl-bin/curl" <<EOF
+#!/bin/bash
+while [ \$# -gt 1 ]; do
+  [ "\$1" != -o ] || out=\$2
+  shift
+done
+have=0
+[ ! -f "\$out" ] || have=\$((\$(wc -c <"\$out")))
+echo "\$have" >>"$ROOT/jl-curl.log"
+tail -c +\$((have + 1)) "\$FX_JL_DOWNLOAD" >>"\$out"
+EOF
+  chmod 755 "$ROOT/jl-bin/curl"
+  jre="$ROOT/jl-pkg/zulu/Contents/Home"
+  mkdir -p "$jre" "$ROOT/jl-pkg/wine/wine.app"
+  cp -R "$ROOT/jl-java/bin" "$jre/"
+  gz="$ROOT/jl-pkg/java.tar.gz"
+  xz="$ROOT/jl-pkg/wine.tar.xz"
+  tar -czf "$gz" -C "$ROOT/jl-pkg" zulu
+  tar -cJf "$xz" -C "$ROOT/jl-pkg" wine
+  printf '<html>a page of some proxy server</html>' >"$ROOT/jl-pkg/junk"
+  cp "$REPO/src/wine-wrapper.sh" "$res/"
+  sed -e "s/^JRE8_SIZE=.*/JRE8_SIZE=$(($(wc -c <"$gz")))/" -e "s/^JRE8_SHA256=.*/JRE8_SHA256=\"$(sha256_file "$gz")\"/" "$SWG_SH" >"$res/swg.sh"
+  sed -e "s/^mach9_size=.*/mach9_size=$(($(wc -c <"$xz")))/" -e "s/^mach9_sha256=.*/mach9_sha256=$(sha256_file "$xz")/" \
+    "$REPO/prebuilt.lock" >"$res/prebuilt.lock"
+
+  jre="$APP_SUP/engines/$(sed -n 's/^JRE8_ID="\(.*\)"$/\1/p' "$SWG_SH")"
+  name="$CACHES/downloads/$(sed -n 's|^JRE8_URL=.*/\(.*\)"$|\1|p' "$SWG_SH").part"
+  FX_JL_DOWNLOAD="$gz"
+  : >"$ROOT/jl-java.log"
+  check ".tar.gz: a partial download goes on" fx_jl_resumes resume "$gz" "$name" launch "$FX_JL_ID"
+  check ".tar.gz: the downloaded Java runs the launcher" grep -qx arg=launcher.Main "$ROOT/jl-java.log"
+  : >"$ROOT/jl-curl.log"
+  PATH="$ROOT/jl-bin:$PATH" /bin/bash "$res/swg.sh" launch "$FX_JL_ID" >/dev/null
+  check "the next launch downloads nothing" test ! -s "$ROOT/jl-curl.log"
+  rm -r "$jre"
+  check ".tar.gz: something else starts again" fx_jl_resumes anew "$ROOT/jl-pkg/junk" "$name" launch "$FX_JL_ID"
+  rm -r "$jre"
+  check ".tar.gz: the start of a .tar.xz starts again" fx_jl_resumes anew "$xz" "$name" launch "$FX_JL_ID"
+
+  # The engine for macOS 27, whose archive here has nothing to run
+  local -x SWG_ON_MAC_MACOS_VERSION=27.2
+  name="$CACHES/downloads/$(sed -n 's|^mach9_url=.*/||p' "$res/prebuilt.lock").part"
+  FX_JL_DOWNLOAD="$xz"
+  check ".tar.xz: a partial download goes on" fx_jl_resumes resume "$xz" "$name" setup-engine
+  check ".tar.xz: an engine without its programs is refused" grep -q '^@error Unpacked Wine engine is incomplete' <<<"$OUT"
+  check ".tar.xz: something else starts again" fx_jl_resumes anew "$ROOT/jl-pkg/junk" "$name" setup-engine
+  check ".tar.xz: the start of a .tar.gz starts again" fx_jl_resumes anew "$gz" "$name" setup-engine
+}
+
 for g in $FX_GROUPS; do
   echo "== $g"
   case "$g" in
@@ -2030,6 +2509,8 @@ for g in $FX_GROUPS; do
     arm64-staging) fx_arm64_staging ;;
     arm64-engine) fx_arm64_engine ;;
     protocol-and-self) fx_protocol_and_self ;;
+    swgl-migration) fx_swgl_migration ;;
+    jar-launcher) fx_jar_launcher ;;
   esac
 done
 

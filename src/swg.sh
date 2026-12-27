@@ -2849,16 +2849,20 @@ df_device() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }
 # is a clone, which takes no time or space. Across volumes "cp -c" would make a full copy without a word,
 # so that goes through the free space check too.
 copy_swgl_game() {
-  local stage=$1 need free link target real_stage
+  local stage=$1 need free device link target real_stage
   mkdir "$stage" || die "Could not create $stage."
-  if ! { [ "$(uname -s)" = "Darwin" ] && [ "$(df_device "$SWGL_GAME/.")" = "$(df_device "$SERVERS_DIR")" ] &&
+  # Without an answer from df the volumes are not known to be the same
+  device="$(df_device "$SWGL_GAME/." || true)"
+  if ! { [ "$(uname -s)" = "Darwin" ] && [ -n "$device" ] && [ "$device" = "$(df_device "$SERVERS_DIR")" ] &&
     run cp -c -R -P "$SWGL_GAME/." "$stage" 2>>"$LOGFILE"; }; then
     rm -rf "$stage"
     need="$(du -sk "$SWGL_GAME/." 2>/dev/null | awk 'NR == 1 { print $1 }' || true)"
     free="$(df_free_kb "$SERVERS_DIR" || true)"
-    valid_nonneg_int "$need" && valid_nonneg_int "$free" || die "Could not check the free disk space for the game files."
-    if [ "$free" -lt $((need + 1048576)) ]; then
-      die "Not enough free disk space to copy SWGL on Mac game files ($(((need + 1048576) / 1048576 + 1)) GB needed, $((free / 1048576)) GB free). Use Link Existing Folder instead."
+    valid_nonneg_int "$need" && valid_nonneg_int "$free" ||
+      die "Could not check the free disk space for the game files. Use Link Existing Folder instead."
+    need=$((need + 1048576))
+    if [ "$free" -lt "$need" ]; then
+      die "Not enough free disk space to copy SWGL on Mac game files ($(((need + 1048575) / 1048576)) GB needed, $((free / 1048576)) GB free). Use Link Existing Folder instead."
     fi
     mkdir "$stage" || die "Could not create $stage."
     run cp -R -P "$SWGL_GAME/." "$stage" 2>>"$LOGFILE" || die "Could not copy the game files from SWGL on Mac."
