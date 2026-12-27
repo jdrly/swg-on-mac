@@ -219,6 +219,18 @@ struct SystemStatus: Equatable, Sendable {
   var engineArch: String { raw["engine_arch"] ?? "x86_64" }
   var engineTitle: String { raw["engine_title"] ?? "CrossOver 26.3" }
   var engineReady: Bool { raw["engine_ready"] == "yes" }
+  var isArm64Engine: Bool { engineArch == "aarch64" }
+
+  // The ARM64EC engine runs x86 code in FEX, so only the x86_64 engine needs Rosetta
+  var engineReadyForHost: Bool { isArm64Engine || rosettaInstalled }
+
+  // Mach9 ships as an app bundle, so its wine and wineserver sit deeper than CrossOver's
+  var engineBinDir: String {
+    if let dir = raw["engine_bin_dir"], !dir.isEmpty { return dir }
+    let layout = isArm64Engine ? "wine.app/Contents/SharedSupport/wine/bin" : "bin"
+    return (appSupport as NSString).appendingPathComponent("engines/\(engineId)/\(layout)")
+  }
+
   var activeServerId: String { raw["active_server_id"] ?? "" }
   var checkForUpdates: Bool { raw["check_for_updates"] != "false" }
   var appSupport: String { raw["app_support"] ?? SystemStatus.defaultAppSupport() }
@@ -239,6 +251,11 @@ struct SystemStatus: Equatable, Sendable {
 
   static func parse(_ output: String) -> SystemStatus {
     SystemStatus(raw: parseKeyValues(output))
+  }
+
+  // The server's own FEX cache, as FEX_APP_DATA_LOCATION in its runtime/env
+  static func fexCache(home: String, serverId: String) -> String {
+    (home as NSString).appendingPathComponent("Library/Caches/SWG on Mac/shaders/\(serverId)/fex")
   }
 
   static func effectiveHome() -> String {
@@ -1025,26 +1042,35 @@ final class ServerStore {
 
   private func wineTool(_ name: String, _ arguments: [String], serverId: String) throws -> Process {
     let appSupport = status.appSupport as NSString
-    let tool = appSupport.appendingPathComponent("engines/\(status.engineId)/bin/\(name)")
+    let tool = (status.engineBinDir as NSString).appendingPathComponent(name)
     let prefix = appSupport.appendingPathComponent("servers/\(serverId)/prefix")
     guard FileManager.default.isExecutableFile(atPath: tool) else { throw WineToolError.noEngine }
     guard FileManager.default.fileExists(atPath: prefix) else { throw WineToolError.noPrefix }
+    let home = SystemStatus.effectiveHome()
+    var fexCache: String?
+    if status.isArm64Engine {
+      let dir = SystemStatus.fexCache(home: home, serverId: serverId)
+      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      fexCache = dir
+    }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: tool)
     proc.arguments = arguments
-    proc.environment = Self.cleanWineEnvironment(home: SystemStatus.effectiveHome(), prefix: prefix)
+    proc.environment = Self.cleanWineEnvironment(home: home, prefix: prefix, fexCache: fexCache)
     proc.standardInput = FileHandle.nullDevice
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = FileHandle.nullDevice
     return proc
   }
 
-  // Mirrors wine_in_prefix in swg.sh
-  private static func cleanWineEnvironment(home: String, prefix: String) -> [String: String] {
+  // Mirrors wine_in_prefix in swg.sh. Only the ARM64 engine has a FEX cache.
+  nonisolated static func cleanWineEnvironment(home: String, prefix: String, fexCache: String?) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     for key in [
       "WINELOADER", "WINESERVER", "WINEDLLPATH", "DYLD_FALLBACK_LIBRARY_PATH",
       "SWG_APP_ICON", "SWG_APP_NAME", "SWG_APP_BUNDLE", "SWG_APP_BUNDLE_ID",
+      "WINE_MAC_APP_ICON", "WINE_MAC_APP_NAME", "WINE_MAC_APP_BUNDLE", "WINE_MAC_APP_BUNDLE_ID",
+      "WINE_MACDRV_MOUSE_SCALE", "WINE_MAC_STEAM_OVERLAY", "FEX_APP_DATA_LOCATION",
     ] {
       env.removeValue(forKey: key)
     }
@@ -1052,7 +1078,14 @@ final class ServerStore {
     env["WINEPREFIX"] = prefix
     env["WINEDEBUG"] = "-all"
     env["WINEDLLOVERRIDES"] = "mscoree,mshtml,winemenubuilder.exe="
-    env["WINE_COMPATDB"] = "v=5\nname=swg-on-mac;exe=*;dxgi=wined3d"
+    if let fexCache {
+      env["FEX_HARDWARE_TSO"] = "1"
+      env["FEX_APP_DATA_LOCATION"] = fexCache
+      env["WINE_COMPATDB"] = "exe=*;dxgi=wined3d"
+    } else {
+      // CrossOver's compatdb needs the version and name header
+      env["WINE_COMPATDB"] = "v=5\nname=swg-on-mac;exe=*;dxgi=wined3d"
+    }
     return env
   }
 

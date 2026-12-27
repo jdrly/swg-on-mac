@@ -25,6 +25,7 @@
 #   SWG_ON_MAC_MACOS_VERSION=<ver>   sandbox-only macOS version override for testing
 #   SWG_ON_MAC_ENGINE_ID=<id>        sandbox-only engine ID override for testing
 #   SWG_ON_MAC_ENGINE_ARCH=<arch>    sandbox-only engine arch override for testing
+#   SWG_ON_MAC_ARM64_COMPONENTS=<dir> sandbox-only stand-in for the bundled components-arm64 folder
 #   SWG_ON_MAC_LSREGISTER=<cmd>      sandbox-only stand-in for lsregister (a sandbox runs none otherwise)
 #   SWG_LOCK_TIMEOUT=<secs>          lock acquisition timeout in seconds (default 10, for the Wine engine 3600)
 #
@@ -41,7 +42,8 @@ CHANNEL="$(sed -n 's/^channel=//p' "$RES/app.properties" 2>/dev/null || true)"
 CHANNEL="${CHANNEL:-release}"
 
 # --- Active Wine engine descriptor (ADR 0003: engine-agnostic boundary)
-# Initial macOS 26+ baseline: CrossOver 26.3 x86_64 WoW64 with x87sidecar under Rosetta.
+# macOS 26: CrossOver 26.3 x86_64 WoW64 with x87sidecar under Rosetta. From macOS 27 on,
+# select_arm64_engine replaces these with Mach9 (arm64 Wine with FEX).
 ENGINE_ID="cx-26.3.0-8-x86_64"
 # shellcheck disable=SC2034 # read by scripts/build-winemac.sh and scripts/build-ntdll.sh
 ENGINE_NAME="cx-26.3.0-8"
@@ -103,13 +105,79 @@ if [ -n "$ROOT" ]; then
   fi
   H="$ROOT/home"
   USER_TMP="$ROOT/usertmp/"
-  # Sandbox-only engine / D3DX test overrides
-  [ -z "${SWG_ON_MAC_ENGINE_ID:-}" ] || ENGINE_ID="$SWG_ON_MAC_ENGINE_ID"
-  [ -z "${SWG_ON_MAC_ENGINE_ARCH:-}" ] || ENGINE_ARCH="$SWG_ON_MAC_ENGINE_ARCH"
-  [ -z "${SWG_ON_MAC_D3DX9_SHA256:-}" ] || D3DX9_31_SHA256="$SWG_ON_MAC_D3DX9_SHA256"
 else
   H="$HOME"
   USER_TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || printf '%s/' "${TMPDIR:-/tmp}")"
+fi
+
+# --- Engine for this macOS (ADR 0003)
+macos_version() {
+  if [ -n "$ROOT" ] && [ -n "${SWG_ON_MAC_MACOS_VERSION:-}" ]; then
+    printf '%s\n' "$SWG_ON_MAC_MACOS_VERSION"
+  elif command -v sw_vers >/dev/null 2>&1; then
+    sw_vers -productVersion 2>/dev/null || echo "0.0"
+  else
+    echo "0.0"
+  fi
+}
+
+macos_major() {
+  local v
+  v="$(macos_version)"
+  v="${v%%.*}"
+  case "$v" in ''|*[!0-9]*) v=0 ;; esac
+  echo "$((10#$v))"
+}
+
+# read_mach9_lock <prebuilt.lock>: sets mach9_* from it, but only if it has all of them, so values of
+# two Mach9 versions never mix
+read_mach9_lock() {
+  local k v version="" url="" api_url="" size="" sha256=""
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    case "$k" in
+      mach9_version) version=$v ;;
+      mach9_url) url=$v ;;
+      mach9_api_url) api_url=$v ;;
+      mach9_size) size=$v ;;
+      mach9_sha256) sha256=$v ;;
+    esac
+  done <"$1"
+  # The version becomes a folder name
+  case "$version" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$size" in ''|*[!0-9]*) return 1 ;; esac
+  case "$sha256" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#sha256}" -eq 64 ] && [ -n "$url" ] && [ -n "$api_url" ] || return 1
+  mach9_version=$version mach9_url=$url mach9_api_url=$api_url mach9_size=$size mach9_sha256=$sha256
+}
+
+# The app has prebuilt.lock in its Resources, a source checkout beside src/
+select_arm64_engine() {
+  local mach9_version mach9_url mach9_api_url mach9_size mach9_sha256
+  if ! read_mach9_lock "$RES/prebuilt.lock" && ! read_mach9_lock "$RES/../prebuilt.lock"; then
+    echo "@error prebuilt.lock is missing or invalid. Reinstall SWG on Mac."
+    exit 1
+  fi
+  ENGINE_ID="mach9-${mach9_version}-arm64"
+  ENGINE_ARCH="aarch64"
+  ENGINE_TITLE="Mach9 ${mach9_version} (ARM64EC + FEX)"
+  ENGINE_URL="$mach9_url"
+  ENGINE_API_URL="$mach9_api_url"
+  ENGINE_SIZE="$mach9_size"
+  ENGINE_SHA256="$mach9_sha256"
+}
+
+[ "$(macos_major)" -lt 27 ] || select_arm64_engine
+
+# The files that replace ones of the arm64 engine, and d9mt's d3d9.dll
+ARM64_COMPONENTS_DIR="$RES/components-arm64"
+
+if [ -n "$ROOT" ]; then
+  # Sandbox-only engine / component / D3DX test overrides
+  [ -z "${SWG_ON_MAC_ARM64_COMPONENTS:-}" ] || ARM64_COMPONENTS_DIR="$SWG_ON_MAC_ARM64_COMPONENTS"
+  [ -z "${SWG_ON_MAC_ENGINE_ID:-}" ] || ENGINE_ID="$SWG_ON_MAC_ENGINE_ID"
+  [ -z "${SWG_ON_MAC_ENGINE_ARCH:-}" ] || ENGINE_ARCH="$SWG_ON_MAC_ENGINE_ARCH"
+  [ -z "${SWG_ON_MAC_D3DX9_SHA256:-}" ] || D3DX9_31_SHA256="$SWG_ON_MAC_D3DX9_SHA256"
 fi
 
 case "$USER_TMP" in */) ;; *) USER_TMP="$USER_TMP/" ;; esac
@@ -508,17 +576,7 @@ json_array_format() {
   printf '%s]' "$out"
 }
 
-# --- Host / macOS / Rosetta / Mullion checks
-macos_version() {
-  if [ -n "$ROOT" ] && [ -n "${SWG_ON_MAC_MACOS_VERSION:-}" ]; then
-    printf '%s\n' "$SWG_ON_MAC_MACOS_VERSION"
-  elif command -v sw_vers >/dev/null 2>&1; then
-    sw_vers -productVersion 2>/dev/null || echo "0.0"
-  else
-    echo "0.0"
-  fi
-}
-
+# --- Rosetta / Mullion checks
 mullion_supported() {
   local v maj min
   v="$(macos_version | LC_ALL=C tr -cd '0-9.')"
@@ -583,6 +641,18 @@ valid_mouse_speed() {
     if (s !~ /^(0|[1-9][0-9]*)(\.[0-9]+)?$/) exit 1
     exit !(s + 0 >= 0.1 && s + 0 <= 10.0)
   }'
+}
+
+# plutil prints the JSON number 2.5 as 2.500000, jq as 2.5: drop the extra zeros, but keep 1.0
+canonical_mouse_speed() {
+  local v=$1
+  while :; do
+    case "$v" in
+      *.?*0) v="${v%0}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$v"
 }
 
 # Validate launcher/directClient executable or workingDirectory per ADR 0004:
@@ -659,22 +729,38 @@ engine_pe64_libdir() {
   echo "lib/wine/${arch}-windows"
 }
 
+# The folder with bin/ and lib/wine/ of engine [dir]: Mach9 has it inside its wine.app, also before it
+# is unpacked, so status and a new server's runtime/env name the path it will have
+engine_runtime_dir() {
+  local ed="${1:-$ENGINE_DIR}"
+  if [ -d "$ed/wine.app/Contents/SharedSupport/wine" ] ||
+    { [ "$ENGINE_ARCH" = "aarch64" ] && [ ! -e "$ed/bin/wine" ]; }; then
+    echo "$ed/wine.app/Contents/SharedSupport/wine"
+  else
+    echo "$ed"
+  fi
+}
+
 engine_loader() {
-  local ed="${1:-$ENGINE_DIR}" arch="${2:-$ENGINE_ARCH}"
+  local ed arch="${2:-$ENGINE_ARCH}"
+  ed="$(engine_runtime_dir "${1:-$ENGINE_DIR}")"
   if [ -f "$ed/bin/wine-preloader" ]; then
     echo "$ed/bin/wine-preloader"
   elif [ -f "$ed/$(engine_unix_libdir "$arch")/wine" ]; then
     echo "$ed/$(engine_unix_libdir "$arch")/wine"
+  elif [ "$arch" = "aarch64" ] && [ -f "$ed/bin/wine" ]; then
+    echo "$ed/bin/wine"
   else
     echo ""
   fi
 }
 
 engine_ready() {
-  local loader ntdll
+  local rt loader ntdll
+  rt="$(engine_runtime_dir "$ENGINE_DIR")"
   loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
-  ntdll="$ENGINE_DIR/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
-  [ -x "$ENGINE_DIR/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ] &&
+  ntdll="$rt/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+  [ -x "$rt/bin/wine" ] && [ -f "$ENGINE_DIR/.engine-stamp" ] &&
     [ -n "$loader" ] && [ -x "$loader" ] && [ -f "$ntdll" ] && [ -r "$ntdll" ]
 }
 
@@ -687,10 +773,16 @@ gamemode_ntdll_link() {
 # gamemode_bundle_ok <bundle in $GAMEMODE_DIR>: it is complete and made for this engine and app
 gamemode_bundle_ok() {
   local c="$1/Contents" loader
-  loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
-  [ -n "$loader" ] && [ -x "$c/MacOS/SWGGame" ] && cmp -s "$loader" "$c/MacOS/SWGGame" || return 1
-  [ "$(readlink "$c/MacOS/ntdll.so" 2>/dev/null || true)" = "$(gamemode_ntdll_link)" ] || return 1
-  [ -f "$c/MacOS/ntdll.so" ] && [ -r "$c/MacOS/ntdll.so" ] && [ -s "$c/Resources/app.icns" ] || return 1
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    [ ! -e "$c/MacOS" ] && grep -qxF "engine_id=$ENGINE_ID" "$c/.source" 2>/dev/null &&
+      grep -qxF 'mode=identity' "$c/.source" || return 1
+  else
+    loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
+    [ -n "$loader" ] && [ -x "$c/MacOS/SWGGame" ] && cmp -s "$loader" "$c/MacOS/SWGGame" || return 1
+    [ "$(readlink "$c/MacOS/ntdll.so" 2>/dev/null || true)" = "$(gamemode_ntdll_link)" ] || return 1
+    [ -f "$c/MacOS/ntdll.so" ] && [ -r "$c/MacOS/ntdll.so" ] || return 1
+  fi
+  [ -s "$c/Resources/app.icns" ] || return 1
   [ ! -f "$GAMEMODE_ICON" ] || cmp -s "$GAMEMODE_ICON" "$c/Resources/app.icns" || return 1
   grep -qF '<key>CFBundleIconFile</key><string>app.icns</string>' "$c/Info.plist" 2>/dev/null &&
     grep -qF "<key>CFBundleIdentifier</key><string>$GAMEMODE_ID</string>" "$c/Info.plist" &&
@@ -870,6 +962,7 @@ load_instance() {
   valid_bool "$INST_PHYS_KEYS" || die "Invalid settings.keyboard.physicalKeyboard in $f."
   valid_bool "$INST_RAW_MOUSE" || die "Invalid settings.mouse.rawMouseLook in $f."
   valid_mouse_speed "$INST_MOUSE_SPEED" || die "Invalid settings.mouse.mouseLookSpeed in $f."
+  INST_MOUSE_SPEED="$(canonical_mouse_speed "$INST_MOUSE_SPEED")"
   valid_bool "$INST_DEBUG_LOG" || die "Invalid settings.troubleshooting.debugLogging in $f."
 
   INST_PREFIX_MODE="$(json_get_or "$f" prefix.mode isolated)"
@@ -1045,7 +1138,8 @@ env_line() {
 }
 
 write_server_runtime() {
-  local rdir shaders logdir hud_line dbg_line drv_block compatdb dlloverrides mcfg
+  local rdir shaders logdir hud_line dbg_line drv_block compatdb dlloverrides mcfg arm64=0
+  [ "$ENGINE_ARCH" != "aarch64" ] || arm64=1
   rdir="$(server_runtime "$INST_ID")"
   shaders="$(server_shaders "$INST_ID")"
   logdir="$(server_logs "$INST_ID")"
@@ -1086,6 +1180,10 @@ DXVK_LOG_LEVEL=warn"
     compatdb="v=5
 name=swg-on-mac;exe=*;dxgi=dxmt"
     dlloverrides="winemenubuilder.exe=d;d3d9=b"
+    if [ "$arm64" -eq 1 ]; then
+      compatdb="exe=*;dxgi=dxmt;dll_overrides=d3d9=b;dll_overrides=d3d12,d3d12core,dxgi,winemetal=b"
+      dlloverrides="$dlloverrides;d3d12,d3d12core,dxgi,winemetal=b"
+    fi
     mcfg=""
     if [ "$INST_MULLION_FORCE_SDR" = "true" ]; then
       mcfg="dxgi.forceSdr=True"
@@ -1101,6 +1199,8 @@ $(env_line MULLION_CONFIG "$mcfg")"
   else
     compatdb="v=5
 name=swg-on-mac;exe=*;dxgi=wined3d"
+    # Mach9's compatdb has a format of its own
+    [ "$arm64" -eq 0 ] || compatdb="exe=*;dxgi=wined3d;dll_overrides=d3d9=n,b;dll_overrides=d3dx9_31=n,b"
     dlloverrides="winemenubuilder.exe=d;d3d9=n,b;d3dx9_31=n,b"
     drv_block="# d9mt (DirectX 9 -> Metal) isolated shader caches and config
 $(env_line DXVK_CONFIG_FILE "$rdir/d9mt.conf")
@@ -1114,7 +1214,7 @@ $(env_line D9MT_MEMORY_PROFILE "$INST_D9MT_VRAM")"
     echo "# SWG on Mac $VERSION runtime env for server '$INST_ID' (derived from instance.json)"
     env_line SWG_ON_MAC_VERSION "$VERSION"
     env_line SWG_SERVER_ID "$INST_ID"
-    env_line SWG_ENGINE "$ENGINE_DIR"
+    env_line SWG_ENGINE "$(engine_runtime_dir "$ENGINE_DIR")"
     env_line SWG_ENGINE_ID "$ENGINE_ID"
     env_line SWG_ENGINE_ARCH "$ENGINE_ARCH"
     env_line SWG_PREFIX "$(server_prefix "$INST_ID")"
@@ -1130,12 +1230,20 @@ $(env_line D9MT_MEMORY_PROFILE "$INST_D9MT_VRAM")"
     echo "WINEMSYNC=1"
     env_line WINEDLLOVERRIDES "$dlloverrides"
     printf "WINE_COMPATDB='%s'\n" "$compatdb"
+    if [ "$arm64" -eq 1 ]; then
+      echo ""
+      echo "# FEX runs the x86 code. The Wine Mac driver takes the mouse-look speed from the environment"
+      echo "FEX_HARDWARE_TSO=1"
+      env_line FEX_APP_DATA_LOCATION "$shaders/fex"
+      echo "SWG_RAW_MOUSE=$([ "$INST_RAW_MOUSE" = "true" ] && echo 1 || echo 0)"
+      env_line SWG_MOUSE_SPEED "$INST_MOUSE_SPEED"
+    fi
     echo ""
     echo "$drv_block"
     echo ""
     echo "SWG_FPS_LIMIT=$INST_FPS_LIMIT"
     echo "SWG_NATIVE_FULLSCREEN=$([ "$INST_NATIVE_FS" = "true" ] && echo 1 || echo 0)"
-    echo "# The bundle also names the game in the Dock and Cmd+Tab, with Game Mode off too"
+    [ "$arm64" -eq 1 ] || echo "# The bundle also names the game in the Dock and Cmd+Tab, with Game Mode off too"
     echo "SWG_GAME_MODE=$([ "$INST_GAME_MODE" = "true" ] && echo 1 || echo 0)"
     env_line SWG_GAMEMODE_APP "$GAMEMODE_APP"
     env_line SWG_GAMEMODE_EXE "SWGGame"
@@ -1191,30 +1299,43 @@ apply_prefix_registry() {
 }
 
 wine_in_prefix() {
-  local prefix=$1
+  local prefix=$1 rt engine_env fex_dir
   shift
   if [ -n "$DRY" ]; then
     echo "[dry-run] wine (prefix=$prefix) $*"
     return 0
   fi
-  [ -x "$ENGINE_DIR/bin/wine" ] || die "Wine engine is not installed at $ENGINE_DIR. Run setup-engine first."
+  rt="$(engine_runtime_dir "$ENGINE_DIR")"
+  [ -x "$rt/bin/wine" ] || die "Wine engine is not installed at $ENGINE_DIR. Run setup-engine first."
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    # The server's own cache, as in its runtime/env
+    fex_dir="$SWG_CACHES/fex"
+    [ -z "$INST_ID" ] || fex_dir="$(server_shaders "$INST_ID")/fex"
+    mkdir -p "$fex_dir"
+    engine_env=(FEX_HARDWARE_TSO=1 FEX_APP_DATA_LOCATION="$fex_dir" WINE_COMPATDB='exe=*;dxgi=wined3d')
+  else
+    engine_env=(WINE_COMPATDB=$'v=5\nname=swg-on-mac;exe=*;dxgi=wined3d')
+  fi
   log "+ wine (prefix=$prefix) $*"
   env -u WINELOADER -u WINESERVER -u WINEDLLOVERRIDES -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH \
     -u SWG_APP_ICON -u SWG_APP_NAME -u SWG_APP_BUNDLE -u SWG_APP_BUNDLE_ID \
+    -u WINE_MAC_APP_ICON -u WINE_MAC_APP_NAME -u WINE_MAC_APP_BUNDLE -u WINE_MAC_APP_BUNDLE_ID \
+    -u WINE_MACDRV_MOUSE_SCALE -u WINE_MAC_STEAM_OVERLAY -u FEX_APP_DATA_LOCATION \
     HOME="$H" \
     WINEPREFIX="$prefix" \
     WINEDEBUG=-all \
     WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe=" \
-    WINE_COMPATDB=$'v=5\nname=swg-on-mac;exe=*;dxgi=wined3d' \
-    "$ENGINE_DIR/bin/wine" "$@" </dev/null >>"$LOGFILE" 2>&1
+    "${engine_env[@]}" \
+    "$rt/bin/wine" "$@" </dev/null >>"$LOGFILE" 2>&1
 }
 
 stop_prefix_wine() {
-  local prefix=$1
+  local prefix=$1 server
   [ -z "$DRY" ] || { echo "[dry-run] wineserver -k (prefix=$prefix)"; return 0; }
-  [ -d "$prefix" ] && [ -x "$ENGINE_DIR/bin/wineserver" ] || return 0
-  HOME="$H" WINEPREFIX="$prefix" "$ENGINE_DIR/bin/wineserver" -k >>"$LOGFILE" 2>&1 || true
-  HOME="$H" WINEPREFIX="$prefix" "$ENGINE_DIR/bin/wineserver" -w >>"$LOGFILE" 2>&1 || true
+  server="$(engine_runtime_dir "$ENGINE_DIR")/bin/wineserver"
+  [ -d "$prefix" ] && [ -x "$server" ] || return 0
+  HOME="$H" WINEPREFIX="$prefix" "$server" -k >>"$LOGFILE" 2>&1 || true
+  HOME="$H" WINEPREFIX="$prefix" "$server" -w >>"$LOGFILE" 2>&1 || true
 }
 
 # --- Verified archive download helper (engine tarball)
@@ -1278,13 +1399,14 @@ fetch_verified() {
 # finished bundle is registered there. Without an icon to copy no bundle is made at all: macOS would
 # keep "no icon" for its identifier for good. A bundle that is ready is left alone, and a new one
 # takes its place only when it is complete: otherwise this only warns, and wine-wrapper.sh starts the
-# game without Game Mode.
+# game without Game Mode. The arm64 engine's Mac driver takes on the identity of the bundle it is told
+# about, so there the bundle has no executable: the game keeps running from the engine's own loader.
 assemble_gamemode() {
-  local loader ntdll new_app
+  local loader ntdll new_app exe_key=""
   loader="$(engine_loader "$ENGINE_DIR" "$ENGINE_ARCH")"
   [ -n "$loader" ] && [ -f "$loader" ] || die "Engine loader not found under $ENGINE_DIR."
   ! gamemode_ready || return 0
-  ntdll="$ENGINE_DIR/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+  ntdll="$(engine_runtime_dir "$ENGINE_DIR")/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
 
   step "Assembling Game Mode bundle for $ENGINE_ID"
   if [ -n "$DRY" ]; then
@@ -1303,16 +1425,17 @@ assemble_gamemode() {
   mkdir -p "$GAMEMODE_DIR"
   new_app="$GAMEMODE_DIR/.new.$$"
   rm -rf "$new_app"
-  mkdir -p "$new_app/Contents/MacOS" "$new_app/Contents/Resources"
+  mkdir -p "$new_app/Contents/Resources"
   cp "$GAMEMODE_ICON" "$new_app/Contents/Resources/app.icns"
+  [ "$ENGINE_ARCH" = "aarch64" ] || exe_key="	<key>CFBundleExecutable</key><string>SWGGame</string>
+"
 
   put_atomic "$new_app/Contents/Info.plist" 644 <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key><string>SWGGame</string>
-	<key>CFBundleIconFile</key><string>app.icns</string>
+$exe_key	<key>CFBundleIconFile</key><string>app.icns</string>
 	<key>CFBundleIdentifier</key><string>$GAMEMODE_ID</string>
 	<key>CFBundleName</key><string>Star Wars Galaxies</string>
 	<key>CFBundleDisplayName</key><string>Star Wars Galaxies</string>
@@ -1327,15 +1450,21 @@ assemble_gamemode() {
 </plist>
 EOF
 
-  if [ "$(uname -s)" = "Darwin" ]; then
-    cp -c "$loader" "$new_app/Contents/MacOS/SWGGame" 2>/dev/null || cp "$loader" "$new_app/Contents/MacOS/SWGGame"
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    printf 'engine_id=%s\nengine_arch=%s\nmode=identity\n' "$ENGINE_ID" "$ENGINE_ARCH" \
+      | put_atomic "$new_app/Contents/.source" 644
   else
-    cp "$loader" "$new_app/Contents/MacOS/SWGGame"
+    mkdir -p "$new_app/Contents/MacOS"
+    if [ "$(uname -s)" = "Darwin" ]; then
+      cp -c "$loader" "$new_app/Contents/MacOS/SWGGame" 2>/dev/null || cp "$loader" "$new_app/Contents/MacOS/SWGGame"
+    else
+      cp "$loader" "$new_app/Contents/MacOS/SWGGame"
+    fi
+    chmod 755 "$new_app/Contents/MacOS/SWGGame"
+    ln -s "$(gamemode_ntdll_link)" "$new_app/Contents/MacOS/ntdll.so"
+    printf 'engine_id=%s\nengine_arch=%s\nloader=%s\n' "$ENGINE_ID" "$ENGINE_ARCH" "$loader" \
+      | put_atomic "$new_app/Contents/.source" 644
   fi
-  chmod 755 "$new_app/Contents/MacOS/SWGGame"
-  ln -s "$(gamemode_ntdll_link)" "$new_app/Contents/MacOS/ntdll.so"
-  printf 'engine_id=%s\nengine_arch=%s\nloader=%s\n' "$ENGINE_ID" "$ENGINE_ARCH" "$loader" \
-    | put_atomic "$new_app/Contents/.source" 644
 
   if ! gamemode_bundle_ok "$new_app"; then
     rm -rf "$new_app"
@@ -1366,15 +1495,41 @@ retire_old_gamemode() {
   run rm -rf "$GAMEMODE_APP_OLD" || log "could not remove $GAMEMODE_APP_OLD"
 }
 
-# The bundled files that replace ones of engine <dir>, as <mode>|<path under $RES>|<path under dir>:
-# d9mt's bridge, Mullion in the engine's dxgi/dxmt tree (apart from d9mt's bridge), and the patched
-# ntdll and winemac. Leaves out files this app doesn't bundle and folders the engine doesn't have.
+# The folder that engine_overlays' source paths are in
+engine_overlay_root() {
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then echo "$ARM64_COMPONENTS_DIR"; else echo "$RES"; fi
+}
+
+# The bundled files that replace ones of the engine with runtime folder <dir>, as
+# <mode>|<path under engine_overlay_root>|<path under dir>: d9mt's bridge, Mullion in the engine's
+# dxgi/dxmt tree (apart from d9mt's bridge), the patched ntdll and winemac, and on arm64 FEX, which Wine
+# loads as xtajit64.dll and xtajit.dll. Leaves out files this app doesn't bundle and folders the engine
+# doesn't have.
 engine_overlays() {
-  local ed=$1 unix_dir pe64_dir pe32_dir="lib/wine/i386-windows" dxmt_dir="lib/wine/dxgi/dxmt"
+  local rt=$1 root unix_dir pe64_dir pe32_dir="lib/wine/i386-windows" dxmt_dir="lib/wine/dxgi/dxmt"
   local f mode src dir name
+  root="$(engine_overlay_root)"
   unix_dir="$(engine_unix_libdir "$ENGINE_ARCH")"
   pe64_dir="$(engine_pe64_libdir "$ENGINE_ARCH")"
-  {
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    echo "755|wine/ntdll/ntdll.so|$unix_dir|ntdll.so"
+    echo "755|wine/macdrv/winemac.so|$unix_dir|winemac.so"
+    echo "755|fex/aarch64-unix/libarm64ecfex.so|$unix_dir|libarm64ecfex.so"
+    echo "755|fex/aarch64-unix/libwow64fex.so|$unix_dir|libwow64fex.so"
+    echo "644|fex/aarch64-windows/libarm64ecfex.dll|$pe64_dir|libarm64ecfex.dll"
+    echo "644|fex/aarch64-windows/libarm64ecfex.dll|$pe64_dir|xtajit64.dll"
+    echo "644|fex/aarch64-windows/libwow64fex.dll|$pe64_dir|libwow64fex.dll"
+    echo "644|fex/aarch64-windows/libwow64fex.dll|$pe64_dir|xtajit.dll"
+    echo "755|d9mt/aarch64-unix/d9mtmetal.so|$unix_dir|d9mtmetal.so"
+    echo "644|d9mt/aarch64-windows/d9mtmetal.dll|$pe64_dir|d9mtmetal.dll"
+    echo "755|mullion/aarch64-unix/winemetal.so|$dxmt_dir/aarch64-unix|winemetal.so"
+    for f in d3d10core d3d11 d3d12 d3d12core dxgi winemetal; do
+      echo "644|mullion/aarch64-windows/$f.dll|$dxmt_dir/aarch64-windows|$f.dll"
+    done
+    for f in d3d10core d3d11 dxgi winemetal; do
+      echo "644|mullion/i386-windows/$f.dll|$dxmt_dir/i386-windows|$f.dll"
+    done
+  else
     echo "755|d9mt/winemetal.so|$unix_dir|winemetal.so"
     echo "644|d9mt/winemetal64.dll|$pe64_dir|winemetal.dll"
     echo "644|d9mt/winemetal32.dll|$pe32_dir|winemetal.dll"
@@ -1386,8 +1541,8 @@ engine_overlays() {
     echo "755|wine/winemac.so|$unix_dir|winemac.so"
     echo "644|wine/x86_64-windows/winemac.drv|$pe64_dir|winemac.drv"
     echo "644|wine/i386-windows/winemac.drv|$pe32_dir|winemac.drv"
-  } | while IFS='|' read -r mode src dir name; do
-    if [ -f "$RES/$src" ] && [ -d "$ed/$dir" ]; then
+  fi | while IFS='|' read -r mode src dir name; do
+    if [ -f "$root/$src" ] && [ -d "$rt/$dir" ]; then
       echo "$mode|$src|$dir/$name"
     fi
   done
@@ -1400,15 +1555,19 @@ engine_overlays() {
 # replaced by rename: a game that is running keeps the ones it has open. A file this app no longer
 # bundles stays as it is in the engine.
 apply_engine_overlays() {
-  local ed=$1 stamp="$1/.overlay-stamp" rows srcs want mode src dst ntdll
-  ntdll="$ed/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
-  rows="$(engine_overlays "$ed")"
+  local stamp="$1/.overlay-stamp" root rt rows srcs want mode src dst ntdll our_ntdll d9mt_so mullion_so
+  root="$(engine_overlay_root)"
+  rt="$(engine_runtime_dir "$1")"
+  ntdll="$rt/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+  our_ntdll="$root/wine/ntdll.so"
+  [ "$ENGINE_ARCH" != "aarch64" ] || our_ntdll="$root/wine/ntdll/ntdll.so"
+  rows="$(engine_overlays "$rt")"
   [ -n "$rows" ] || return 0
   srcs="$(printf '%s\n' "$rows" | cut -d'|' -f2)"
   # shellcheck disable=SC2086 # one word per file, no spaces in them
-  want="$(cd "$RES" && sha256_list $srcs)" || die "Could not read the bundled Wine and driver files in $RES."
+  want="$(cd "$root" && sha256_list $srcs)" || die "Could not read the bundled Wine and driver files in $root."
   if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] &&
-    { [ ! -f "$RES/wine/ntdll.so" ] || cmp -s "$RES/wine/ntdll.so" "$ntdll"; }; then
+    { [ ! -f "$our_ntdll" ] || cmp -s "$our_ntdll" "$ntdll"; }; then
     return 0
   fi
 
@@ -1416,11 +1575,20 @@ apply_engine_overlays() {
   # No stamp while the files are mixed: an interrupted update is done again
   run rm -f "$stamp"
   while IFS='|' read -r mode src dst; do
-    cmp -s "$RES/$src" "$ed/$dst" || copy_atomic "$RES/$src" "$ed/$dst" "$mode" ||
+    # Mach9's dxgi/dxmt winemetal.so is a link to its main one: replace a link even if the content
+    # is the same, and never write through it
+    { [ ! -L "$rt/$dst" ] && cmp -s "$root/$src" "$rt/$dst"; } || copy_atomic "$root/$src" "$rt/$dst" "$mode" ||
       die "Could not update $dst in the Wine engine."
   done <<EOF
 $rows
 EOF
+  if [ "$ENGINE_ARCH" = "aarch64" ] && [ -z "$DRY" ]; then
+    d9mt_so="$rt/lib/wine/aarch64-unix/d9mtmetal.so"
+    mullion_so="$rt/lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so"
+    if [ -e "$d9mt_so" ] && [ -e "$mullion_so" ] && { [ -L "$mullion_so" ] || [ "$d9mt_so" -ef "$mullion_so" ]; }; then
+      die "d9mt and Mullion do not have separate Metal bridges in the Wine engine."
+    fi
+  fi
   printf '%s\n' "$want" | put_atomic "$stamp" 644
 }
 
@@ -1437,7 +1605,35 @@ ensure_engine() {
   lock_release "$ENGINE_LOCK"
 }
 
+unpack_x86_64_engine() {
+  local tmp_eng=$1 loader ntdll
+  tar -xJf "$FETCHED" -C "$tmp_eng" --strip-components 1 wine || { rm -rf "$tmp_eng"; die "Could not unpack Wine engine archive."; }
+
+  loader="$tmp_eng/$(engine_unix_libdir "$ENGINE_ARCH")/wine"
+  ntdll="$tmp_eng/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
+  if [ "$(sha256_file "$loader")" != "$ENGINE_LOADER_SHA256" ] || [ "$(sha256_file "$ntdll")" != "$ENGINE_NTDLL_SHA256" ]; then
+    rm -rf "$tmp_eng"
+    die "Unpacked Wine engine failed binary integrity verification."
+  fi
+
+  rm -rf "$tmp_eng/include" "$tmp_eng/lib/wine/tests" "$tmp_eng/share/man"
+}
+
+# fetch_verified checked the SHA-256 of the archive itself
+unpack_arm64_engine() {
+  local tmp_eng=$1 rt="$1/wine.app/Contents/SharedSupport/wine"
+  tar -xJf "$FETCHED" -C "$tmp_eng" --strip-components 1 wine/wine.app || { rm -rf "$tmp_eng"; die "Could not unpack Wine engine archive."; }
+  if [ ! -x "$rt/bin/wine" ] || [ ! -x "$rt/bin/wineserver" ] || [ ! -x "$tmp_eng/wine.app/Contents/MacOS/wine" ] ||
+    [ -z "$(engine_loader "$tmp_eng" "$ENGINE_ARCH")" ] || [ ! -r "$rt/lib/wine/aarch64-unix/ntdll.so" ]; then
+    rm -rf "$tmp_eng"
+    die "Unpacked Wine engine is incomplete."
+  fi
+}
+
 ensure_engine_locked() {
+  if [ "$ENGINE_ARCH" = "aarch64" ] && [ -z "$ROOT" ] && [ -e "$ARM64_COMPONENTS_DIR/STANDIN" ]; then
+    die "Fixture stand-in ARM64 components cannot run the game."
+  fi
   if engine_ready; then
     say "Wine engine $ENGINE_TITLE ($ENGINE_ID) is ready"
     apply_engine_overlays "$ENGINE_DIR"
@@ -1459,17 +1655,11 @@ ensure_engine_locked() {
   local tmp_eng="$ENGINE_DIR.new.$$"
   rm -rf "$tmp_eng"
   mkdir -p "$tmp_eng"
-  tar -xJf "$FETCHED" -C "$tmp_eng" --strip-components 1 wine || { rm -rf "$tmp_eng"; die "Could not unpack Wine engine archive."; }
-
-  local loader ntdll
-  loader="$tmp_eng/$(engine_unix_libdir "$ENGINE_ARCH")/wine"
-  ntdll="$tmp_eng/$(engine_unix_libdir "$ENGINE_ARCH")/ntdll.so"
-  if [ "$(sha256_file "$loader")" != "$ENGINE_LOADER_SHA256" ] || [ "$(sha256_file "$ntdll")" != "$ENGINE_NTDLL_SHA256" ]; then
-    rm -rf "$tmp_eng"
-    die "Unpacked Wine engine failed binary integrity verification."
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    unpack_arm64_engine "$tmp_eng"
+  else
+    unpack_x86_64_engine "$tmp_eng"
   fi
-
-  rm -rf "$tmp_eng/include" "$tmp_eng/lib/wine/tests" "$tmp_eng/share/man"
   apply_engine_overlays "$tmp_eng"
 
   printf 'engine_id=%s\nengine_arch=%s\nengine_sha256=%s\nupdated_at=%s\n' \
@@ -1526,6 +1716,11 @@ install_d3dx9_in_prefix() {
 # Runs on every launch, so a prefix gets an updated app's d3d9.dll
 install_d9mt_in_prefix() {
   local sys32="$1/drive_c/windows/system32" wow64="$1/drive_c/windows/syswow64"
+  if [ "$ENGINE_ARCH" = "aarch64" ]; then
+    # d9mt for arm64 is 64-bit only: 32-bit programs keep Wine's builtin d3d9
+    [ ! -d "$sys32" ] || copy_if_changed "$ARM64_COMPONENTS_DIR/d9mt/aarch64-windows/d3d9.dll" "$sys32/d3d9.dll"
+    return 0
+  fi
   if [ -d "$sys32" ]; then
     copy_if_changed "$RES/d9mt/d3d9-x64.dll" "$sys32/d3d9.dll"
   fi
@@ -1889,6 +2084,7 @@ cmd_status() {
   echo "engine_id=$ENGINE_ID"
   echo "engine_arch=$ENGINE_ARCH"
   echo "engine_title=$ENGINE_TITLE"
+  echo "engine_bin_dir=$(engine_runtime_dir "$ENGINE_DIR")/bin"
   echo "engine_ready=$(engine_ready && echo yes || echo no)"
   echo "gamemode_ready=$(gamemode_ready && echo yes || echo no)"
   echo "active_server_id=$APP_ACTIVE_SERVER"
@@ -2190,7 +2386,7 @@ cmd_server_set() {
       ;;
     mouse.mouseLookSpeed)
       valid_mouse_speed "$val" || die "mouse.mouseLookSpeed must be between 0.1 and 10.0."
-      INST_MOUSE_SPEED=$val
+      INST_MOUSE_SPEED="$(canonical_mouse_speed "$val")"
       ;;
     troubleshooting.debugLogging)
       valid_bool "$val" || die "troubleshooting.debugLogging must be true or false."

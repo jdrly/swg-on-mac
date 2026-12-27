@@ -74,21 +74,28 @@ enum AppActions {
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("VERSIONS"),
           let text = try? String(contentsOf: url, encoding: .utf8)
     else { return "" }
-    var parts: [String] = []
+    let arm64 = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    return componentSummary(text, arm64: arm64)
+  }
+
+  // Lists only the engine and drivers this Mac runs: VERSIONS names both the x86_64 and the ARM64 set
+  nonisolated static func componentSummary(_ text: String, arm64: Bool) -> String {
+    var versions: [String: String] = [:]
     for line in text.split(separator: "\n") {
       let fields = line.split(separator: " ")
-      guard fields.count >= 2 else { continue }
-      let val = String(fields[1])
-      if val == "none" { continue }
-      switch fields[0] {
-      case "d9mt": parts.append("d9mt \(val)")
-      case "mullion": parts.append("Mullion \(val)")
-      case "engine": parts.append("Wine \(val)")
-      case "sparkle": parts.append("Sparkle \(val)")
-      default: break
-      }
+      guard fields.count >= 2, fields[1] != "none", fields[1] != "standin" else { continue }
+      versions[String(fields[0])] = String(fields[1])
     }
-    return parts.joined(separator: " · ")
+
+    let suffix = arm64 ? "-arm64" : ""
+    let engine = arm64 ? versions["mach9"].map { "Mach9 \($0)" } : versions["engine"].map { "Wine \($0)" }
+    let parts = [
+      versions["d9mt\(suffix)"].map { "d9mt \($0)" },
+      versions["mullion\(suffix)"].map { "Mullion \($0)" },
+      engine,
+      versions["sparkle"].map { "Sparkle \($0)" },
+    ]
+    return parts.compactMap { $0 }.joined(separator: " · ")
   }
 }
 
@@ -272,11 +279,32 @@ enum SelfTest {
       return 1
     }
 
+    guard arm64StatusWorks() else {
+      fputs("self-test failed: ARM64 SystemStatus\n", stderr)
+      return 1
+    }
+
+    guard prefixStatesWork(decoded) else {
+      fputs("self-test failed: prefix state across engine architectures\n", stderr)
+      return 1
+    }
+
+    guard wineEnvironmentWorks() else {
+      fputs("self-test failed: Wine tool environment\n", stderr)
+      return 1
+    }
+
+    guard componentVersionsWork() else {
+      fputs("self-test failed: component versions\n", stderr)
+      return 1
+    }
+
     guard FolderScanner.isExcludedExecutable("unins000.exe"),
           FolderScanner.isExcludedExecutable("sentinel-injector.exe"),
           !FolderScanner.isExcludedExecutable("SwgClient_r.exe"),
           FolderScanner.suggestedServerName(forFolder: "/Users/test/Library/Application Support/SWGLonMac/Game") == "SWG Legends",
-          FolderScanner.suggestedServerName(forInstaller: "/tmp/SWG Restoration Install (1).exe") == "SWG Restoration"
+          FolderScanner.suggestedServerName(forInstaller: "/tmp/SWG Restoration Install (1).exe") == "SWG Restoration",
+          FolderScanner.suggestedExecutables(in: ["SwgClient_r.exe"]) == ("", "SwgClient_r.exe")
     else {
       fputs("self-test failed: FolderScanner checks failed\n", stderr)
       return 1
@@ -296,6 +324,77 @@ enum SelfTest {
 
     print("self-test ok (channel=\(Updates.isDevBuild ? "dev" : "release"))")
     return 0
+  }
+
+  private static let arm64Status = """
+  macos_version=27.0
+  rosetta=no
+  mullion_supported=yes
+  engine_id=mach9-v0.8.1-arm64
+  engine_arch=aarch64
+  engine_title=Mach9 v0.8.1 (ARM64EC + FEX)
+  """
+
+  private static func arm64StatusWorks() -> Bool {
+    let binDir = "engines/mach9-v0.8.1-arm64/wine.app/Contents/SharedSupport/wine/bin"
+    let explicit = SystemStatus.parse(arm64Status + "\nengine_bin_dir=/tmp/\(binDir)")
+    let fallback = SystemStatus.parse(arm64Status + "\napp_support=/tmp/support")
+    let x86 = SystemStatus.parse("rosetta=no\nengine_arch=x86_64\nengine_id=cx\napp_support=/tmp/support")
+    return explicit.isArm64Engine && !explicit.rosettaInstalled && explicit.engineReadyForHost
+      && explicit.shortEngineTitle == "Mach9 v0.8.1"
+      && explicit.engineBinDir == "/tmp/\(binDir)"
+      && fallback.engineBinDir == "/tmp/support/\(binDir)"
+      && !x86.isArm64Engine && !x86.engineReadyForHost
+      && x86.engineBinDir == "/tmp/support/engines/cx/bin"
+  }
+
+  private static func prefixStatesWork(_ server: ServerInstance) -> Bool {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("swg-self-test-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: root) }
+    let prefix = root.appendingPathComponent("servers/\(server.id)/prefix")
+    let stamp = prefix.appendingPathComponent(".engine-stamp")
+    let status = SystemStatus.parse(arm64Status + "\napp_support=\(root.path)")
+    do {
+      try fm.createDirectory(at: prefix, withIntermediateDirectories: true)
+      try Data("engine_id=cx-26.3.0-8-x86_64\nengine_arch=x86_64\n".utf8).write(to: stamp)
+      guard FolderScanner.prefixState(server: server, status: status) == "engine-mismatch" else { return false }
+      try Data("engine_id=mach9-v0.8.1-arm64\nengine_arch=aarch64\n".utf8).write(to: stamp)
+      return FolderScanner.prefixState(server: server, status: status) == "ready"
+    } catch {
+      return false
+    }
+  }
+
+  private static func wineEnvironmentWorks() -> Bool {
+    let stale = ["WINELOADER", "SWG_APP_NAME", "WINE_MAC_APP_NAME", "WINE_MACDRV_MOUSE_SCALE",
+      "WINE_MAC_STEAM_OVERLAY", "FEX_APP_DATA_LOCATION"]
+    stale.forEach { setenv($0, "stale", 1) }
+    defer { stale.forEach { unsetenv($0) } }
+    let fexCache = SystemStatus.fexCache(home: "/tmp/home", serverId: "test")
+    let arm64 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", fexCache: fexCache)
+    let x86 = ServerStore.cleanWineEnvironment(home: "/tmp/home", prefix: "/tmp/prefix", fexCache: nil)
+    return stale.allSatisfy { arm64[$0] != "stale" && x86[$0] == nil }
+      && stale.filter { arm64[$0] != nil } == ["FEX_APP_DATA_LOCATION"]
+      && arm64["FEX_APP_DATA_LOCATION"] == "/tmp/home/Library/Caches/SWG on Mac/shaders/test/fex"
+      && arm64["WINEPREFIX"] == "/tmp/prefix"
+      && arm64["FEX_HARDWARE_TSO"] == "1"
+      && arm64["WINE_COMPATDB"] == "exe=*;dxgi=wined3d"
+      && x86["WINE_COMPATDB"] == "v=5\nname=swg-on-mac;exe=*;dxgi=wined3d"
+  }
+
+  private static func componentVersionsWork() -> Bool {
+    let shared = "app 0.1.0\nmullion 6ef43e2\nengine cx-26.3.0-8-x86_64\nsparkle 2.9.0\n"
+    let arm64 = "mach9 v0.8.1\nmullion-arm64 21cb435\nfex 361851d\n"
+    let both = shared + arm64 + "d9mt 1a2b3c4\nd9mt-arm64 d032085\n"
+    let standin = shared + arm64 + "d9mt 1a2b3c4\nd9mt-arm64 standin\n"
+    let arm64Only = shared + arm64 + "d9mt none\nd9mt-arm64 d032085\n"
+    let arm64Tail = "Mullion 21cb435 · Mach9 v0.8.1 · Sparkle 2.9.0"
+    let x86Tail = "Mullion 6ef43e2 · Wine cx-26.3.0-8-x86_64 · Sparkle 2.9.0"
+    return AppActions.componentSummary(both, arm64: true) == "d9mt d032085 · \(arm64Tail)"
+      && AppActions.componentSummary(both, arm64: false) == "d9mt 1a2b3c4 · \(x86Tail)"
+      && AppActions.componentSummary(standin, arm64: true) == arm64Tail
+      && AppActions.componentSummary(arm64Only, arm64: false) == x86Tail
   }
 
   private static func folderScansWork(_ server: ServerInstance) -> Bool {

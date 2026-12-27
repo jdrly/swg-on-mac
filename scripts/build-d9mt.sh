@@ -37,7 +37,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 REPO="${D9MT_SRC:-https://github.com/jdrly/d9mt.git}"
-COMMIT=bb1072f1ecef9f9f9b6543d3c48afadeb8f2c493
+COMMIT=d032085b5eeb1c9f60eff4b6b86c2c1b891629f5
 MACOS_MIN=26.0
 V="${D9MT_WORK:-/tmp/swg-on-mac-d9mt}"
 OUT="$ROOT/prebuilt/d9mt"

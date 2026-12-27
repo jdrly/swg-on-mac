@@ -11,7 +11,8 @@
 #
 # Groups (default: all):
 #   sandbox-isolation instance-crud link-existing-folder drivers-and-settings
-#   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll protocol-and-self
+#   game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll arm64-staging
+#   arm64-engine protocol-and-self
 #
 # Env:
 #   FIXTURE_ROOT=/abs/new/dir   use a specific non-existent directory as the test root
@@ -23,7 +24,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SWG_SH="$REPO/src/swg.sh"
 COLLECT_SH="$REPO/src/collect-logs.sh"
 
-FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll protocol-and-self"
+FX_ALL="sandbox-isolation instance-crud link-existing-folder drivers-and-settings game-mode-and-app-identity engine-overlays state-cache prefix-lifecycle-and-installer wine-wrapper collect-logs-redaction driver-pins build-ntdll arm64-staging arm64-engine protocol-and-self"
 FX_GROUPS="${*:-$FX_ALL}"
 for g in $FX_GROUPS; do
   case " $FX_ALL " in
@@ -96,6 +97,8 @@ export SWG_ON_MAC_ROOT="$ROOT/root"
 export PATH="$ROOT/stand-ins:$PATH"
 export SWG_ON_MAC_MACOS_VERSION="26.4"
 unset SWG_ON_MAC_DRY_RUN SWG_ON_MAC_ENGINE_ID SWG_ON_MAC_ENGINE_ARCH SWG_ON_MAC_D3DX9_SHA256 SWG_ON_MAC_LSREGISTER
+unset SWG_ON_MAC_ARM64_COMPONENTS SWG_ON_MAC_ARM64_STANDIN SWG_ON_MAC_COMPONENTS_DIR SWG_ON_MAC_PREBUILT_LOCK
+unset SWG_ON_MAC_CACHE_DIR SWG_ON_MAC_REQUIRE_DRIVERS FEX_HARDWARE_TSO FEX_APP_DATA_LOCATION
 unset WINEMSYNC D9MT_STATE_CACHE D9MT_STATE_CACHE_MAX D9MT_STATE_CACHE_SEED
 
 APP_SUP="$SWG_ON_MAC_ROOT/home/Library/Application Support/SWG on Mac"
@@ -1529,7 +1532,464 @@ fx_build_ntdll() {
   cp "$SWG_SH" "$t/src/swg.sh"
 }
 
-# --- Group 13: protocol-and-self
+# --- Group 13: arm64-staging (stage-components.sh and build.sh's checks of the ARM64 components, offline)
+# fx_st <args>: stage-components.sh with the lock FX_ST_LOCK and this group's own download cache
+fx_st() {
+  SWG_ON_MAC_PREBUILT_LOCK="$FX_ST_LOCK" SWG_ON_MAC_CACHE_DIR="$ROOT/staging/cache" \
+    /bin/bash "$REPO/scripts/stage-components.sh" "$@"
+}
+# fx_st_fails <text> <args>: stage-components.sh fails and says so. Its output is in OUT.
+fx_st_fails() {
+  local text=$1 rc=0
+  shift
+  OUT="$(trap - ERR; fx_st "$@" 2>&1)" || rc=$?
+  [ "$rc" -ne 0 ] && grep -qF -- "$text" <<<"$OUT" && return 0
+  echo "  exit $rc: $OUT" >&2
+  return 1
+}
+# fx_st_tree: a new release tree in staging/tree, every file with its own content
+fx_st_tree() {
+  rm -rf "$ROOT/staging/tree"
+  cp -R "$ROOT/staging/release" "$ROOT/staging/tree"
+}
+# fx_st_lock <what> <error text> <sed script>: the lock with that edit is refused, and nothing is staged
+fx_st_lock() {
+  local d="$ROOT/staging" what=$1 text=$2 FX_ST_LOCK="$ROOT/staging/edited.lock"
+  sed "$3" "$REPO/prebuilt.lock" >"$FX_ST_LOCK"
+  check_fail "prebuilt.lock, $what: the edit changed it" cmp -s "$REPO/prebuilt.lock" "$FX_ST_LOCK"
+  check "prebuilt.lock, $what: refused" fx_st_fails "$text" --standin "$d/from-edited"
+  check "prebuilt.lock, $what: nothing staged" fx_st_no_dest "$d/from-edited"
+}
+# fx_st_no_dest <dest>: neither it nor its unfinished copy is there
+fx_st_no_dest() {
+  [ ! -e "$1" ] && [ -z "$(find "${1%/*}" -name "${1##*/}*")" ]
+}
+# fx_st_pack <component> <dir> <member>: pack it into the cache and pin it in staging/fake.lock
+fx_st_pack() {
+  local d="$ROOT/staging" name="$1-fake.tar.xz" sha
+  tar -cJf "$d/$name" -C "$2" "$3"
+  sha="$(sha256_file "$d/$name")"
+  mkdir -p "$d/cache/$sha"
+  mv "$d/$name" "$d/cache/$sha/$name"
+  sed -e "s|^$1_url=.*|$1_url=https://github.com/jdrly/fake/releases/download/fixture/$name|" \
+    -e "s|^$1_sha256=.*|$1_sha256=$sha|" "$d/fake.lock" >"$d/fake.lock.new"
+  mv "$d/fake.lock.new" "$d/fake.lock"
+}
+# fx_st_archive <component>: its pinned archive in the cache
+fx_st_archive() {
+  echo "$ROOT/staging/cache/$(sed -n "s/^$1_sha256=//p" "$ROOT/staging/fake.lock")/$1-fake.tar.xz"
+}
+# fx_st_build <text> [VAR=value...] [-- <build.sh args>]: build.sh fails, and its last line has <text>
+fx_st_build() {
+  local t="$ROOT/staging/build" text=$1 vars=()
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do vars[${#vars[@]}]=$1; shift; done
+  [ $# -eq 0 ] || shift
+  if env -u SWG_ON_MAC_COMPILE_ONLY PATH="$t/bin:$PATH" "${vars[@]}" /bin/bash "$t/build.sh" ${1+"$@"} >"$t/out.txt" 2>&1; then return 1; fi
+  tail -n 1 "$t/out.txt" | grep -qF -- "$text"
+}
+
+fx_arm64_staging() {
+  local d="$ROOT/staging" t="$ROOT/staging/tree" files f missed k c v sum
+  local FX_ST_LOCK="$REPO/prebuilt.lock"
+  mkdir -p "$d"
+  files="$(awk '/^files="/ { on = 1; sub(/^files="/, "") } on { end = sub(/"$/, ""); print; if (end) exit }' "$REPO/scripts/stage-components.sh")"
+
+  # Stand-ins
+  fx_st --standin "$d/standin"
+  missed=""
+  for f in $files; do [ -s "$d/standin/$f" ] || missed="$missed $f"; done
+  check "--standin makes every required file" test -n "$files" -a -z "$missed"
+  check "--standin copies the lock to VERSION" cmp -s "$REPO/prebuilt.lock" "$d/standin/VERSION"
+  check "--standin marks the tree" test -f "$d/standin/STANDIN"
+  echo kept >"$d/standin/sentinel"
+  check "--standin refuses a destination that exists" fx_st_fails "destination exists" --standin "$d/standin"
+  check "the refused destination stays as it was" grep -qx kept "$d/standin/sentinel"
+  rm "$d/standin/sentinel"
+  ln -s "$d/nowhere" "$d/dangling"
+  check "--standin refuses a dangling link as its destination" fx_st_fails "destination exists" --standin "$d/dangling"
+  rm "$d/dangling"
+
+  # --verify-release
+  cp -R "$d/standin" "$d/release"
+  rm "$d/release/STANDIN"
+  check "--verify-release takes a complete tree" fx_st --verify-release "$d/release"
+  check "--verify-release refuses stand-ins" fx_st_fails "not release components" --verify-release "$d/standin"
+  SWG_ON_MAC_COMPONENTS_DIR="$d/release" fx_st --bundle "$d/local"
+  check "local components are marked" test -f "$d/local/LOCAL"
+  check "--verify-release refuses local components" fx_st_fails "not release components" --verify-release "$d/local"
+
+  missed=""
+  for f in VERSION $files; do
+    mv "$d/release/$f" "$d/moved"
+    fx_st_fails "missing or empty $f" --verify-release "$d/release" || missed="$missed missing:$f"
+    : >"$d/release/$f"
+    fx_st_fails "missing or empty $f" --verify-release "$d/release" || missed="$missed empty:$f"
+    mv "$d/moved" "$d/release/$f"
+  done
+  check "--verify-release refuses a tree with any file missing or empty${missed:+ (not$missed)}" test -z "$missed"
+  check "--verify-release takes the tree with all of them back" fx_st --verify-release "$d/release"
+
+  fx_st_tree
+  mv "$t/fex/LICENSE" "$d/moved"
+  ln -s "$d/moved" "$t/fex/LICENSE"
+  check "--verify-release refuses a link in place of a file" fx_st_fails "link or special file" --verify-release "$t"
+  fx_st_tree
+  mv "$t/mullion/i386-windows" "$d/moved-dir"
+  ln -s "$d/moved-dir" "$t/mullion/i386-windows"
+  check "--verify-release refuses a link in place of a folder" fx_st_fails "link or special file" --verify-release "$t"
+  fx_st_tree
+  ln -s nowhere "$t/fex/extra"
+  check "--verify-release refuses a link beside the files" fx_st_fails "link or special file" --verify-release "$t"
+  check "local components with a link are refused" env SWG_ON_MAC_COMPONENTS_DIR="$t" /bin/bash -c \
+    'if out="$("$1" --bundle "$2" 2>&1)"; then exit 1; fi; grep -q "link or special file" <<<"$out"' _ \
+    "$REPO/scripts/stage-components.sh" "$d/local-link"
+  check "local components with a link leave nothing" fx_st_no_dest "$d/local-link"
+
+  # The two Metal bridges: a copy is as wrong as a link
+  fx_st_tree
+  cp "$t/mullion/aarch64-unix/winemetal.so" "$t/d9mt/aarch64-unix/d9mtmetal.so"
+  check_fail "the copied bridge is a file of its own" test "$t/mullion/aarch64-unix/winemetal.so" -ef "$t/d9mt/aarch64-unix/d9mtmetal.so"
+  check "--verify-release refuses a copied .so bridge" fx_st_fails "share a bridge" --verify-release "$t"
+  fx_st_tree
+  cp "$t/mullion/aarch64-windows/winemetal.dll" "$t/d9mt/aarch64-windows/d9mtmetal.dll"
+  check "--verify-release refuses a copied .dll bridge" fx_st_fails "share a bridge" --verify-release "$t"
+  fx_st_tree
+  echo obsolete >"$t/d9mt/aarch64-unix/winemetal.so"
+  check "--verify-release refuses d9mt's obsolete winemetal.so" fx_st_fails "obsolete winemetal.so" --verify-release "$t"
+  fx_st_tree
+  sed 's/^mach9_size=.*/mach9_size=1/' "$REPO/prebuilt.lock" >"$t/VERSION"
+  check "--verify-release refuses the VERSION of another lock" fx_st_fails "VERSION is not a copy" --verify-release "$t"
+
+  # The lock: every key exactly once, with a value of its kind
+  fx_st_lock "a line without =" "malformed lock line" '1s/^/garbage\
+/'
+  fx_st_lock "a malformed key" "malformed lock key" 's/^fex_url=/fex-url=/'
+  fx_st_lock "an unknown key" "unknown lock key: extra_url" '1s/^/extra_url=x\
+/'
+  fx_st_lock "a duplicate key" "duplicate lock key: mach9_version" '1s/^/mach9_version=v0.8.1\
+/'
+  while IFS='=' read -r k _; do
+    fx_st_lock "no $k" "missing lock key: $k" "/^$k=/d"
+  done <"$REPO/prebuilt.lock"
+  sum="$(sed -n 's/^fex_sha256=//p' "$REPO/prebuilt.lock")"
+  while read -r k v; do
+    fx_st_lock "$k=$v" "invalid value for $k" "s|^$k=.*|$k=$v|"
+  done <<LOCK
+mach9_version 0.8.1
+mach9_version v0.8
+mach9_version v0.8.1/../x
+mach9_size 0
+mach9_size 12a
+mach9_url http://github.com/athei/mach9/wine.tar.xz
+mach9_url https://github.com/athei/mach9/wine.zip
+mach9_api_url https://api.github.com/repos/athei/mach9/releases/latest
+fex_url https://example.com/fex.tar.xz
+fex_url https://github.com.example.com/fex.tar.xz
+fex_sha256 ${sum%?}
+fex_sha256 ${sum}0
+fex_sha256 ${sum%?}G
+fex_sha256
+LOCK
+
+  # Pinned archives, already in the cache
+  cp "$REPO/prebuilt.lock" "$d/fake.lock"
+  for c in ntdll macdrv; do fx_st_pack "$c" "$d/release/wine/$c" .; done
+  for c in fex d9mt mullion; do fx_st_pack "$c" "$d/release/$c" .; done
+  FX_ST_LOCK="$d/fake.lock"
+  fx_st --bundle "$d/bundle"
+  missed=""
+  for f in $files; do cmp -s "$d/release/$f" "$d/bundle/$f" || missed="$missed $f"; done
+  check "--bundle unpacks every library to its place" test -z "$missed"
+  check "--bundle needs no Mach9 and leaves it out" test ! -e "$d/bundle/wine/wine.app"
+  check "--verify-release takes the bundled tree" fx_st --verify-release "$d/bundle"
+  mkdir -p "$d/mach9/wine/wine.app/Contents" "$d/mach9/wine/other"
+  echo mach9 >"$d/mach9/wine/wine.app/Contents/Info.plist"
+  echo other >"$d/mach9/wine/other/file"
+  fx_st_pack mach9 "$d/mach9" wine
+  fx_st --mach9 "$d/only-mach9"
+  check "--mach9 unpacks only wine.app" test "$(cd "$d/only-mach9" && find . -type f)" = ./wine/wine.app/Contents/Info.plist
+  for c in ntdll macdrv fex d9mt mullion; do
+    f="$(fx_st_archive "$c")"
+    cp "$f" "$d/good.tar.xz"
+    echo corrupt >>"$f"
+    check "a corrupt $c archive is refused" fx_st_fails "SHA-256 mismatch" --bundle "$d/corrupt"
+    check "a corrupt $c archive leaves nothing" fx_st_no_dest "$d/corrupt"
+    mv "$d/good.tar.xz" "$f"
+  done
+  fx_st_tree
+  rm "$t/fex/aarch64-unix/libwow64fex.so"
+  fx_st_pack fex "$t/fex" .
+  check "a pinned archive without a required file is refused" \
+    fx_st_fails "missing or empty fex/aarch64-unix/libwow64fex.so" --bundle "$d/incomplete"
+  check "a pinned archive without a required file leaves nothing" fx_st_no_dest "$d/incomplete"
+
+  # build.sh, in a copy whose xcrun has an SDK that is too old: a build past these checks stops there
+  local refused="are for development builds only" passed="Needs macOS 26 SDK"
+  mkdir -p "$d/build/bin" "$d/build/scripts/lib"
+  cp "$REPO/build.sh" "$d/build/"
+  cp "$REPO/scripts/lib/common.sh" "$d/build/scripts/lib/"
+  printf '#!/bin/bash\necho 15.0\n' >"$d/build/bin/xcrun"
+  chmod 755 "$d/build/bin/xcrun"
+  for v in SWG_ON_MAC_ARM64_STANDIN=1 "SWG_ON_MAC_COMPONENTS_DIR=$d/release"; do
+    k="${v%%=*}"
+    check "build.sh refuses $k in a release build" fx_st_build "$refused" "$v" SWG_ON_MAC_VERSION=0.1.0
+    check "build.sh refuses $k with required drivers" \
+      fx_st_build "$refused" "$v" SWG_ON_MAC_VERSION=0.1.0-dev.1 SWG_ON_MAC_REQUIRE_DRIVERS=1
+    check "build.sh refuses $k with --install" fx_st_build "$refused" "$v" SWG_ON_MAC_VERSION=0.1.0-dev.1 -- --install
+    check "build.sh takes $k in a development build" fx_st_build "$passed" "$v" SWG_ON_MAC_VERSION=0.1.0-dev.1
+  done
+  check "build.sh takes a release build without them" fx_st_build "$passed" SWG_ON_MAC_VERSION=0.1.0
+}
+
+# --- Group 14: arm64-engine (Mach9 on macOS 27: the scripts as in the app bundle, with stand-ins for
+# the engine, its libraries and an icon)
+fx_a64_swg() { /bin/bash "$ROOT/a64-res/swg.sh" "$@"; }
+# fx_a64_same <component file> <engine file>
+fx_a64_same() { [ ! -L "$FX_A64_RT/$2" ] && cmp -s "$SWG_ON_MAC_ARM64_COMPONENTS/$1" "$FX_A64_RT/$2"; }
+# fx_a64_env <program>: the environment the last Wine start of that program got
+fx_a64_env() { cat "$ROOT/a64-trace/$1.env"; }
+fx_a64_has() { fx_a64_env "$1" | grep -qxF -- "$2"; }
+# fx_a64_none <program> <regex of names>: it ran, and got none of them
+fx_a64_none() { [ -s "$ROOT/a64-trace/$1.env" ] && ! fx_a64_env "$1" | grep -qE "^($2)="; }
+# fx_a64_wrapper <server id> <mode>: wine-wrapper.sh starts Client.exe, with leftovers in its environment
+fx_a64_wrapper() {
+  rm -rf "$ROOT/a64-trace" "$LOGS/servers/$1" "$CACHES/shaders/$1/fex"
+  mkdir "$ROOT/a64-trace"
+  env "${FX_A64_STALE[@]}" /bin/bash "$ROOT/a64-res/wine-wrapper.sh" --env "$APP_SUP/servers/$1/runtime/env" --mode "$2" -- 'S:\Client.exe'
+}
+
+# fx_a64_pack: pack a stand-in Mach9 as the download the staged swg.sh expects, already in the cache.
+# As in the real one, bin/wine and the loader are links to the app's executable, and Mullion's
+# winemetal.so is a link to Wine's own.
+fx_a64_pack() {
+  local pkg="$ROOT/a64-pkg" app="$ROOT/a64-pkg/wine/wine.app/Contents" lib name
+  lib="$app/SharedSupport/wine/lib/wine"
+  mkdir -p "$app/MacOS" "$app/SharedSupport/wine/bin" "$lib/aarch64-unix" "$lib/aarch64-windows" "$lib/i386-windows" \
+    "$lib/dxgi/dxmt/aarch64-unix" "$lib/dxgi/dxmt/aarch64-windows" "$lib/dxgi/dxmt/i386-windows" "$CACHES/downloads"
+  cat >"$app/MacOS/wine" <<EOF
+#!/bin/bash
+mkdir -p "$ROOT/a64-trace"
+name="\${1##*[/\\\\]}"
+env | LC_ALL=C sort >"$ROOT/a64-trace/\$name.env"
+[ "\$name" = wineboot ] || exit 0
+echo "\$*" >"$ROOT/a64-trace/wineboot.args"
+mkdir -p "\$WINEPREFIX/drive_c/windows/system32" "\$WINEPREFIX/drive_c/windows/syswow64" "\$WINEPREFIX/dosdevices"
+printf 'WINE REGISTRY Version 2\n\n[Software\\\\\\\\Wine] 1700000000\n' >"\$WINEPREFIX/user.reg"
+EOF
+  printf '#!/bin/bash\nexit 0\n' >"$app/SharedSupport/wine/bin/wineserver"
+  chmod 755 "$app/MacOS/wine" "$app/SharedSupport/wine/bin/wineserver"
+  ln -s ../../../MacOS/wine "$app/SharedSupport/wine/bin/wine"
+  ln -s ../../../../../MacOS/wine "$lib/aarch64-unix/wine"
+  for name in ntdll.so winemac.so winemetal.so; do echo "mach9 $name" >"$lib/aarch64-unix/$name"; done
+  for name in xtajit64.dll xtajit.dll; do echo "mach9 $name" >"$lib/aarch64-windows/$name"; done
+  ln -s ../../../aarch64-unix/winemetal.so "$lib/dxgi/dxmt/aarch64-unix/winemetal.so"
+  name="$(sed -n 's|^mach9_url=.*/||p' "$REPO/prebuilt.lock")"
+  tar -cJf "$CACHES/downloads/$name" -C "$pkg" wine
+  sed -e "s/^mach9_size=.*/mach9_size=$(wc -c <"$CACHES/downloads/$name" | tr -d ' ')/" \
+    -e "s/^mach9_sha256=.*/mach9_sha256=$(sha256_file "$CACHES/downloads/$name")/" "$REPO/prebuilt.lock" >"$ROOT/a64-res/prebuilt.lock"
+}
+
+fx_arm64_engine() {
+  local -x SWG_ON_MAC_ROOT="$ROOT/a64-root" SWG_ON_MAC_MACOS_VERSION="27.2" SWG_ON_MAC_ARM64_COMPONENTS="$ROOT/a64-components"
+  local APP_SUP="$SWG_ON_MAC_ROOT/home/Library/Application Support/SWG on Mac"
+  local CACHES="$SWG_ON_MAC_ROOT/home/Library/Caches/SWG on Mac"
+  local LOGS="$SWG_ON_MAC_ROOT/home/Library/Logs/SWG on Mac"
+  local eid="mach9-v0.8.1-arm64" old="cx-26.3.0-8-x86_64" res="$ROOT/a64-res" out id prefix f n ux gm fex envlog driver
+  local FX_A64_RT="$APP_SUP/engines/mach9-v0.8.1-arm64/wine.app/Contents/SharedSupport/wine" FX_A64_STALE
+  ux="$FX_A64_RT/lib/wine/aarch64-unix"
+  FX_A64_STALE=(FEX_HARDWARE_TSO=0 FEX_APP_DATA_LOCATION="$ROOT/a64-inherited" WINE_COMPATDB=stale
+    WINE_MAC_APP_NAME=stale WINE_MAC_APP_ICON=stale WINE_MAC_APP_BUNDLE=stale WINE_MAC_APP_BUNDLE_ID=stale
+    WINE_MACDRV_MOUSE_SCALE=9 WINE_MAC_STEAM_OVERLAY=stale WINEDLLPATH=stale
+    SWG_APP_NAME=stale SWG_APP_ICON=stale SWG_APP_BUNDLE=stale SWG_APP_BUNDLE_ID=stale)
+  mkdir -p "$SWG_ON_MAC_ROOT" "$res"
+  cp "$SWG_SH" "$REPO/src/wine-wrapper.sh" "$res/"
+  cp "$REPO/prebuilt.lock" "$res/"
+  echo "the app's icon" >"$res/AppIcon.icns"
+  /bin/bash "$REPO/scripts/stage-components.sh" --standin "$SWG_ON_MAC_ARM64_COMPONENTS"
+  plant_stub_d3dx9
+
+  # The engine follows the macOS version, and its paths are known before it is there
+  out="$(/bin/bash "$SWG_SH" status)"
+  for f in "engine_id=$eid" engine_arch=aarch64 "engine_title=Mach9 v0.8.1 (ARM64EC + FEX)" "engine_bin_dir=$FX_A64_RT/bin" engine_ready=no; do
+    check "macOS 27.2, before setup: $f" grep -qxF "$f" <<<"$out"
+  done
+  out="$(SWG_ON_MAC_MACOS_VERSION=26.4 /bin/bash "$SWG_SH" status)"
+  for f in "engine_id=$old" engine_arch=x86_64 "engine_bin_dir=$APP_SUP/engines/$old/bin"; do
+    check "macOS 26.4: $f" grep -qxF "$f" <<<"$out"
+  done
+  id="$(fx_a64_swg server-create --name "Early" --source installer --launcher Launcher.exe | sed -n 's/^id=//p' | head -1)"
+  check "server-create before setup: runtime/env has the engine's path to come" \
+    grep -qxF "SWG_ENGINE=\"$FX_A64_RT\"" "$APP_SUP/servers/$id/runtime/env"
+  check "server-create doesn't install the engine" test ! -e "$APP_SUP/engines/$eid"
+  fx_a64_swg server-remove "$id" --delete-game >/dev/null
+
+  # Mach9's pins come only from prebuilt.lock, and only macOS 27 needs them
+  mkdir -p "$ROOT/a64-nolock/res"
+  cp "$SWG_SH" "$ROOT/a64-nolock/res/"
+  refuses "no prebuilt.lock: refused" "prebuilt.lock is missing or invalid" /bin/bash "$ROOT/a64-nolock/res/swg.sh" status
+  check "no prebuilt.lock: macOS 26 doesn't need it" \
+    env SWG_ON_MAC_MACOS_VERSION=26.4 /bin/bash "$ROOT/a64-nolock/res/swg.sh" status >/dev/null
+  sed '/^mach9_sha256=/d' "$REPO/prebuilt.lock" >"$ROOT/a64-nolock/res/prebuilt.lock"
+  refuses "prebuilt.lock without mach9_sha256: refused" "prebuilt.lock is missing or invalid" /bin/bash "$ROOT/a64-nolock/res/swg.sh" status
+
+  # Mach9 from its archive, with the ARM64 components over it
+  fx_a64_pack
+  fx_a64_swg setup-engine >/dev/null
+  check "setup-engine: engine_ready=yes" grep -qx engine_ready=yes <<<"$(fx_a64_swg status)"
+  check "setup-engine: the engine's stamp" grep -qx engine_arch=aarch64 "$APP_SUP/engines/$eid/.engine-stamp"
+  check "Mullion's winemetal.so replaces the link" fx_a64_same mullion/aarch64-unix/winemetal.so lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so
+  check "Mach9's own winemetal.so isn't written through it" grep -qx "mach9 winemetal.so" "$ux/winemetal.so"
+  while read -r f n; do
+    check "overlay: $n" fx_a64_same "$f" "lib/wine/$n"
+  done <<'EOF'
+wine/ntdll/ntdll.so aarch64-unix/ntdll.so
+wine/macdrv/winemac.so aarch64-unix/winemac.so
+fex/aarch64-unix/libarm64ecfex.so aarch64-unix/libarm64ecfex.so
+fex/aarch64-unix/libwow64fex.so aarch64-unix/libwow64fex.so
+d9mt/aarch64-unix/d9mtmetal.so aarch64-unix/d9mtmetal.so
+fex/aarch64-windows/libarm64ecfex.dll aarch64-windows/libarm64ecfex.dll
+fex/aarch64-windows/libarm64ecfex.dll aarch64-windows/xtajit64.dll
+fex/aarch64-windows/libwow64fex.dll aarch64-windows/libwow64fex.dll
+fex/aarch64-windows/libwow64fex.dll aarch64-windows/xtajit.dll
+d9mt/aarch64-windows/d9mtmetal.dll aarch64-windows/d9mtmetal.dll
+mullion/aarch64-windows/d3d10core.dll dxgi/dxmt/aarch64-windows/d3d10core.dll
+mullion/aarch64-windows/d3d11.dll dxgi/dxmt/aarch64-windows/d3d11.dll
+mullion/aarch64-windows/d3d12.dll dxgi/dxmt/aarch64-windows/d3d12.dll
+mullion/aarch64-windows/d3d12core.dll dxgi/dxmt/aarch64-windows/d3d12core.dll
+mullion/aarch64-windows/dxgi.dll dxgi/dxmt/aarch64-windows/dxgi.dll
+mullion/aarch64-windows/winemetal.dll dxgi/dxmt/aarch64-windows/winemetal.dll
+mullion/i386-windows/d3d10core.dll dxgi/dxmt/i386-windows/d3d10core.dll
+mullion/i386-windows/d3d11.dll dxgi/dxmt/i386-windows/d3d11.dll
+mullion/i386-windows/dxgi.dll dxgi/dxmt/i386-windows/dxgi.dll
+mullion/i386-windows/winemetal.dll dxgi/dxmt/i386-windows/winemetal.dll
+EOF
+  check_fail "d9mt's bridge and Mullion's differ" cmp -s "$ux/d9mtmetal.so" "$FX_A64_RT/lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so"
+  check "the overlaid .so files are executable" test -x "$ux/ntdll.so" -a -x "$ux/d9mtmetal.so"
+  cp "$APP_SUP/engines/$eid/.overlay-stamp" "$ROOT/a64-stamp"
+  echo corrupt >"$ux/ntdll.so"
+  fx_a64_swg setup-engine >/dev/null
+  check "another ntdll.so under a matching stamp: setup-engine repairs it" fx_a64_same wine/ntdll/ntdll.so lib/wine/aarch64-unix/ntdll.so
+  check "another ntdll.so under a matching stamp: the stamp is as before" cmp -s "$ROOT/a64-stamp" "$APP_SUP/engines/$eid/.overlay-stamp"
+
+  # A link to a file with the same content is replaced too: the next Mullion would be written through it
+  cp "$SWG_ON_MAC_ARM64_COMPONENTS/mullion/aarch64-unix/winemetal.so" "$ux/winemetal.so"
+  ln -sfn ../../../aarch64-unix/winemetal.so "$FX_A64_RT/lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so"
+  rm "$APP_SUP/engines/$eid/.overlay-stamp"
+  fx_a64_swg setup-engine >/dev/null
+  check "a winemetal.so link with Mullion's content is replaced" \
+    fx_a64_same mullion/aarch64-unix/winemetal.so lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so
+
+  # The Game Mode bundle holds only an identity
+  gm="$APP_SUP/gamemode/$eid/Star Wars Galaxies.app"
+  check "Game Mode bundle: Info.plist" test -s "$gm/Contents/Info.plist"
+  check "Game Mode bundle: Info.plist names no executable" lacks CFBundleExecutable "$gm/Contents/Info.plist"
+  check "Game Mode bundle: the app's icon" cmp -s "$res/AppIcon.icns" "$gm/Contents/Resources/app.icns"
+  check "Game Mode bundle: .source has mode=identity" grep -qx mode=identity "$gm/Contents/.source"
+  check "Game Mode bundle: no loader and no ntdll.so" \
+    test ! -e "$gm/Contents/MacOS" -a -z "$(find "$gm" -name SWGGame -o -name ntdll.so)"
+  check "Game Mode bundle: gamemode_ready=yes" grep -qx gamemode_ready=yes <<<"$(fx_a64_swg status)"
+
+  # A DirectX 9 server's prefix
+  mkdir -p "$ROOT/a64-game"
+  printf 'MZ' >"$ROOT/a64-game/Launcher.exe"
+  id="$(env "${FX_A64_STALE[@]}" /bin/bash "$res/swg.sh" link-folder --path "$ROOT/a64-game" --name "Mach Nine" --driver d9mt | sed -n 's/^id=//p' | head -1)"
+  prefix="$APP_SUP/servers/$id/prefix"
+  fex="$CACHES/shaders/$id/fex"
+  check "link-folder runs wineboot -u" grep -qx 'wineboot -u' "$ROOT/a64-trace/wineboot.args"
+  check "wineboot: FEX_HARDWARE_TSO=1" fx_a64_has wineboot FEX_HARDWARE_TSO=1
+  check "wineboot: the server's own FEX cache" fx_a64_has wineboot "FEX_APP_DATA_LOCATION=$fex"
+  check "wineboot: Mach9's WINE_COMPATDB" fx_a64_has wineboot 'WINE_COMPATDB=exe=*;dxgi=wined3d'
+  check "wineboot: no app identity" fx_a64_none wineboot 'WINE_MAC_[A-Z_]*|WINE_MACDRV_MOUSE_SCALE|SWG_APP_[A-Z_]*'
+  check "system32 gets d9mt's ARM64EC d3d9.dll" \
+    cmp -s "$SWG_ON_MAC_ARM64_COMPONENTS/d9mt/aarch64-windows/d3d9.dll" "$prefix/drive_c/windows/system32/d3d9.dll"
+  check "syswow64 gets no d3d9.dll" test -d "$prefix/drive_c/windows/syswow64" -a ! -e "$prefix/drive_c/windows/syswow64/d3d9.dll"
+  check "the prefix stamp names the engine" grep -qx "engine_id=$eid" "$prefix/.engine-stamp"
+  check "the prefix stamp names its architecture" grep -qx engine_arch=aarch64 "$prefix/.engine-stamp"
+  check "instance.json mirrors it" grep -qF '"engineArch": "aarch64"' "$APP_SUP/servers/$id/instance.json"
+  echo builtin >"$prefix/drive_c/windows/syswow64/d3d9.dll"
+  echo older >"$prefix/drive_c/windows/system32/d3d9.dll"
+  fx_a64_swg launch "$id" >/dev/null
+  check "launch updates the 64-bit d3d9.dll" \
+    cmp -s "$SWG_ON_MAC_ARM64_COMPONENTS/d9mt/aarch64-windows/d3d9.dll" "$prefix/drive_c/windows/system32/d3d9.dll"
+  check "launch keeps Wine's 32-bit d3d9.dll" grep -qx builtin "$prefix/drive_c/windows/syswow64/d3d9.dll"
+
+  # wine-wrapper.sh
+  envlog="$LOGS/servers/$id/effective-env.txt"
+  # Speeds as plutil prints them, given to server-set and read back from instance.json
+  local json="$APP_SUP/servers/$id/instance.json" want
+  while read -r f want; do
+    fx_a64_swg server-set "$id" mouse.mouseLookSpeed "$f" >/dev/null
+    check "mouseLookSpeed $f: server-set saves $want" grep -qx " *\"mouseLookSpeed\": $want" "$json"
+    sed "s/\"mouseLookSpeed\": .*/\"mouseLookSpeed\": $f/" "$json" >"$ROOT/a64-speed.json"
+    cp "$ROOT/a64-speed.json" "$json"
+    fx_a64_swg server-set "$id" graphics.vsync true >/dev/null
+    check "mouseLookSpeed $f: a reload saves $want" grep -qx " *\"mouseLookSpeed\": $want" "$json"
+    check "mouseLookSpeed $f: runtime/env has $want" grep -qx "SWG_MOUSE_SPEED=\"$want\"" "$APP_SUP/servers/$id/runtime/env"
+    check "mouseLookSpeed $f: user.reg has $want" grep -qxF "\"RawMouseGameControllerScale\"=\"$want\"" "$prefix/user.reg"
+  done <<'EOF'
+1.000000 1.0
+1.750000 1.75
+2 2
+10.000000 10.0
+2.500000 2.5
+EOF
+  for driver in d9mt mullion; do
+    fx_a64_swg server-set "$id" driver "$driver" >/dev/null
+    fx_a64_swg server-set "$id" game.gameMode true >/dev/null
+    fx_a64_wrapper "$id" game
+    for f in FEX_HARDWARE_TSO=1 "FEX_APP_DATA_LOCATION=$fex" "WINE_MAC_APP_NAME=Star Wars Galaxies" "WINE_MAC_APP_BUNDLE=$gm" \
+      WINE_MAC_APP_BUNDLE_ID=cz.jandrly.swgonmac.swg "WINE_MAC_APP_ICON=$gm/Contents/Resources/app.icns" WINE_MACDRV_MOUSE_SCALE=2.5; do
+      check "$driver, game: ${f%%=*}" fx_a64_has Client.exe "$f"
+    done
+    check "$driver, game: the FEX cache folder is made" test -d "$fex"
+    check "$driver, game: no x86_64 engine's variables" fx_a64_none Client.exe 'SWG_APP_[A-Z_]*|WINEDLLPATH'
+    check "$driver, game: gamemode.log names the bundle" grep -qF "game mode: bundle=$gm (WINE_MAC_APP_BUNDLE)" "$LOGS/servers/$id/gamemode.log"
+    check "$driver, game: effective-env.txt has FEX_HARDWARE_TSO" grep -qx FEX_HARDWARE_TSO=1 "$envlog"
+    check "$driver, game: effective-env.txt has FEX_APP_DATA_LOCATION" grep -qxF "FEX_APP_DATA_LOCATION=$fex" "$envlog"
+    if [ "$driver" = d9mt ]; then
+      check "d9mt: WINE_COMPATDB" fx_a64_has Client.exe 'WINE_COMPATDB=exe=*;dxgi=wined3d;dll_overrides=d3d9=n,b;dll_overrides=d3dx9_31=n,b'
+    else
+      check "mullion: WINE_COMPATDB" grep -q '^WINE_COMPATDB=.*dxgi=dxmt' <<<"$(fx_a64_env Client.exe)"
+      check "mullion: WINEDLLOVERRIDES" grep -q '^WINEDLLOVERRIDES=.*d3d12,d3d12core,dxgi,winemetal=b' <<<"$(fx_a64_env Client.exe)"
+    fi
+
+    fx_a64_wrapper "$id" installer
+    check "$driver, installer: no app identity or mouse speed" fx_a64_none Client.exe 'WINE_MAC_[A-Z_]*|WINE_MACDRV_MOUSE_SCALE|SWG_APP_[A-Z_]*'
+    check "$driver, installer: the server's own FEX cache" fx_a64_has Client.exe "FEX_APP_DATA_LOCATION=$fex"
+    check "$driver, installer: no Game Mode" test ! -e "$LOGS/servers/$id/gamemode.log"
+
+    fx_a64_swg server-set "$id" game.gameMode false >/dev/null
+    fx_a64_wrapper "$id" game
+    check "$driver, Game Mode off: WINE_MAC_APP_NAME" fx_a64_has Client.exe "WINE_MAC_APP_NAME=Star Wars Galaxies"
+    check "$driver, Game Mode off: WINE_MAC_APP_ICON" fx_a64_has Client.exe "WINE_MAC_APP_ICON=$gm/Contents/Resources/app.icns"
+    check "$driver, Game Mode off: no bundle" fx_a64_none Client.exe 'WINE_MAC_APP_BUNDLE|WINE_MAC_APP_BUNDLE_ID'
+  done
+  fx_a64_swg server-set "$id" mouse.rawMouseLook false >/dev/null
+  fx_a64_wrapper "$id" game
+  check "raw mouse-look off: no WINE_MACDRV_MOUSE_SCALE" fx_a64_none Client.exe WINE_MACDRV_MOUSE_SCALE
+  fx_a64_swg server-remove "$id" >/dev/null
+
+  # A server from macOS 26, after the update to macOS 27
+  plant_stub_engine "$old"
+  id="$(SWG_ON_MAC_MACOS_VERSION=26.4 fx_a64_swg server-create --name "Upgraded" --source installer --launcher Launcher.exe | sed -n 's/^id=//p' | head -1)"
+  prefix="$APP_SUP/servers/$id/prefix"
+  SWG_ON_MAC_MACOS_VERSION=26.4 fx_a64_swg launch "$id" >/dev/null
+  check "macOS 26 prefix: from the x86_64 engine" test "$(grep -cxE "engine_id=$old|engine_arch=x86_64" "$prefix/.engine-stamp")" = 2
+  echo kept >"$prefix/sentinel"
+  echo kept >"$APP_SUP/servers/$id/game/user.cfg"
+  check "macOS 27: prefix_state=engine-mismatch" grep -qx prefix_state=engine-mismatch <<<"$(fx_a64_swg server-inspect "$id")"
+  refuses "macOS 27: launch refuses to delete the prefix and names reset-prefix" \
+    "Refusing automatic deletion; run 'reset-prefix $id --confirm'" /bin/bash "$res/swg.sh" launch "$id"
+  check "macOS 27: the refused launch keeps the prefix" test -f "$prefix/sentinel"
+  fx_a64_swg reset-prefix "$id" --confirm >/dev/null
+  check "macOS 27: reset-prefix makes one for Mach9" grep -qx prefix_state=ready <<<"$(fx_a64_swg server-inspect "$id")"
+  check "macOS 27: the old prefix is gone, the game folder stays" \
+    test ! -e "$prefix/sentinel" -a -f "$APP_SUP/servers/$id/game/user.cfg"
+  fx_a64_swg server-remove "$id" --delete-game >/dev/null
+}
+
+# --- Group 15: protocol-and-self
 fx_dry() { SWG_ON_MAC_DRY_RUN=1 /bin/bash "$SWG_SH" "$@" >/dev/null; }
 fx_tree() { (cd "$SWG_ON_MAC_ROOT" && find . -exec ls -ld {} + | LC_ALL=C sort); }
 fx_protocol_and_self() {
@@ -1567,6 +2027,8 @@ for g in $FX_GROUPS; do
     collect-logs-redaction) fx_collect_logs_redaction ;;
     driver-pins) fx_driver_pins ;;
     build-ntdll) fx_build_ntdll ;;
+    arm64-staging) fx_arm64_staging ;;
+    arm64-engine) fx_arm64_engine ;;
     protocol-and-self) fx_protocol_and_self ;;
   esac
 done
