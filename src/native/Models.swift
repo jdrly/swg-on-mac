@@ -235,6 +235,11 @@ struct SystemStatus: Equatable, Sendable {
   var checkForUpdates: Bool { raw["check_for_updates"] != "false" }
   var appSupport: String { raw["app_support"] ?? SystemStatus.defaultAppSupport() }
 
+  // An existing SWGL on Mac install that can still be migrated
+  var swglDetected: Bool { raw["swgl_detected"] == "yes" }
+  var swglGamePath: String { raw["swgl_game_path"] ?? "" }
+  var swglHasSettings: Bool { raw["swgl_has_settings"] == "yes" }
+
   var shortEngineTitle: String {
     if let paren = engineTitle.firstIndex(of: "(") {
       return String(engineTitle[..<paren]).trimmingCharacters(in: .whitespaces)
@@ -531,6 +536,7 @@ final class ServerStore {
   enum OperationKind: String, Equatable {
     case runInstaller
     case linkFolder
+    case migrateSWGL
     case launch
     case resetPrefix
     case removeServer
@@ -539,6 +545,7 @@ final class ServerStore {
       switch self {
       case .runInstaller: "Installing server"
       case .linkFolder: "Linking folder"
+      case .migrateSWGL: "Migrating from SWGL on Mac"
       case .launch: "Launching"
       case .resetPrefix: "Resetting Wine prefix"
       case .removeServer: "Removing server"
@@ -585,6 +592,12 @@ final class ServerStore {
 
   static let linkSteps = [
     PhaseStep(id: 1, title: "Link folder"),
+    PhaseStep(id: 2, title: "Isolated prefix"),
+    PhaseStep(id: 3, title: "Graphics driver"),
+  ]
+
+  static let migrateSteps = [
+    PhaseStep(id: 1, title: "Game files & engine"),
     PhaseStep(id: 2, title: "Isolated prefix"),
     PhaseStep(id: 3, title: "Graphics driver"),
   ]
@@ -654,6 +667,8 @@ final class ServerStore {
     return false
   }
 
+  var offersSWGLMigration: Bool { status.swglDetected && !isBusy }
+
   func isPlaying(serverId: String) -> Bool {
     runningServerIds.contains(serverId)
   }
@@ -678,6 +693,7 @@ final class ServerStore {
     switch kind {
     case .runInstaller: Self.installerSteps
     case .linkFolder: Self.linkSteps
+    case .migrateSWGL: Self.migrateSteps
     case .launch: Self.launchSteps
     case .resetPrefix: Self.resetSteps
     case .removeServer: []
@@ -829,6 +845,13 @@ final class ServerStore {
     )
   }
 
+  func dismissSWGLMigration() {
+    saveSetting(
+      ["app-set", "swglMigrationDismissed", "true"],
+      fallback: "Could not dismiss the SWGL on Mac migration notice."
+    )
+  }
+
   func setServerSetting(serverId: String, key: String, value: String) {
     saveSetting(["server-set", serverId, key, value], fallback: "Could not save setting.")
   }
@@ -952,6 +975,14 @@ final class ServerStore {
         ),
         fallback: "Linked folder, but could not save executable selection."
       )
+    }
+  }
+
+  func migrateFromSWGL() {
+    startOperation(.migrateSWGL, arguments: ["migrate-swgl"]) { [weak self] in
+      guard let self, let id = self.lastCreatedId else { return nil }
+      await self.saveSelection(id)
+      return nil
     }
   }
 

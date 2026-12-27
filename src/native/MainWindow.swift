@@ -190,7 +190,6 @@ struct FeedbackBanner: View {
       Text(message)
         .font(.system(size: 12))
         .foregroundStyle(failed ? Brand.fg : Brand.fg2)
-        .lineLimit(failed ? nil : 2)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 6)
       if let onShowLog {
@@ -237,6 +236,57 @@ struct OperationFeedbackBanner: View {
       onShowLog: store.log.isEmpty ? nil : onShowLog,
       onDismiss: { store.clearOperationFeedback() }
     )
+  }
+}
+
+// MARK: - SWGL on Mac migration
+
+private struct SWGLMigrationBanner: View {
+  let store: ServerStore
+
+  private var disabled: Bool { store.isBusy || store.savingSetting }
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 10) {
+      Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(Brand.accent)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("SWGL on Mac detected")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(Brand.fg)
+          Text(
+            "Migrate your SWG Legends game files and settings into SWG on Mac. Uses an instant APFS clone "
+              + "and leaves SWGL on Mac untouched (you may need to sign in once in the launcher)."
+          )
+          .font(.system(size: 11.5))
+          .foregroundStyle(Brand.fg2)
+          .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: 14) {
+          Button("Migrate SWG Legends") { store.migrateFromSWGL() }
+            .buttonStyle(BrandPrimaryButtonStyle(minHeight: 30, fontSize: 11, letterSpacing: 0.8))
+            .fixedSize()
+          Button { store.dismissSWGLMigration() } label: {
+            Text("Dismiss")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(disabled ? Brand.fg3 : Brand.fg2)
+              .frame(minHeight: 30)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+        .disabled(disabled)
+        .pointerStyle(disabled ? .default : .link)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(12)
+    .background(Brand.accentSoft, in: .rect(cornerRadius: 8))
+    .background(Brand.bgRaised, in: .rect(cornerRadius: 8))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Brand.accentBorder, lineWidth: 1))
   }
 }
 
@@ -290,6 +340,7 @@ struct MainView: View {
     .frame(minWidth: 560, minHeight: 580)
     .animation(.smooth, value: isFirstRun)
     .animation(.smooth, value: store.phase)
+    .animation(.smooth, value: store.offersSWGLMigration)
     .animation(.smooth, value: store.runningServerIds)
     .sheet(item: $addSheetRequest) { req in
       AddServerSheet(
@@ -375,15 +426,18 @@ struct MainView: View {
         }
         .frame(width: 390, alignment: .topLeading)
 
-        firstRunCard
+        scrollingWhenTight { firstRunCard }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       }
     } else {
       HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 16) {
-          ServersPanel(store: store, onAddServer: openAddServerSheet)
-          Spacer(minLength: 0)
-          ThisMacPanel(status: store.status)
+        scrollingWhenTight {
+          VStack(alignment: .leading, spacing: 16) {
+            if store.offersSWGLMigration { SWGLMigrationBanner(store: store) }
+            ServersPanel(store: store, onAddServer: openAddServerSheet)
+            Spacer(minLength: 0)
+            ThisMacPanel(status: store.status)
+          }
         }
         .frame(width: 390, alignment: .topLeading)
 
@@ -402,10 +456,25 @@ struct MainView: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 18) {
+        if store.offersSWGLMigration { SWGLMigrationBanner(store: store) }
         ServersPanel(store: store, onAddServer: openAddServerSheet)
         serverDetail
         ThisMacPanel(status: store.status)
       }
+    }
+  }
+
+  // The wide layout doesn't scroll, so a column that gets too tall with the migration banner scrolls by itself.
+  @ViewBuilder private func scrollingWhenTight(@ViewBuilder _ column: () -> some View) -> some View {
+    if store.offersSWGLMigration {
+      let content = column()
+      ViewThatFits(in: .vertical) {
+        content
+        ScrollView { content }
+          .scrollBounceBehavior(.basedOnSize)
+      }
+    } else {
+      column()
     }
   }
 
@@ -1222,6 +1291,8 @@ private struct FirstRunCard: View {
         HUDNote(text: "NO SERVERS YET")
       }
 
+      if store.offersSWGLMigration { SWGLMigrationBanner(store: store) }
+
       if case .working(let kind) = store.phase {
         OperationProgressCard(store: store, kind: kind, onShowLog: onShowLog)
       } else {
@@ -1238,6 +1309,9 @@ private struct FirstRunCard: View {
       }
 
       OperationFeedbackBanner(store: store, onShowLog: onShowLog)
+      if let error = store.settingError {
+        FeedbackBanner(message: error, failed: true, onDismiss: { store.settingError = nil })
+      }
 
       Spacer(minLength: 0)
 
@@ -1272,7 +1346,7 @@ private struct FirstRunCard: View {
         .truncationMode(.middle)
     }
     .frame(maxWidth: .infinity)
-    .frame(height: 176)
+    .frame(height: store.offersSWGLMigration ? 104 : 176)
     .padding(.horizontal, 20)
     .background(dropTargeted ? Brand.accentSoft : Brand.surface, in: .rect(cornerRadius: 8))
     .overlay(
@@ -1338,6 +1412,9 @@ private struct UnreadableServersPanel: View {
         OperationProgressCard(store: store, kind: kind, onShowLog: onShowLog)
       }
       OperationFeedbackBanner(store: store, onShowLog: onShowLog)
+      if let error = store.settingError {
+        FeedbackBanner(message: error, failed: true, onDismiss: { store.settingError = nil })
+      }
 
       Spacer(minLength: 0)
 
