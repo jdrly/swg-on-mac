@@ -264,7 +264,7 @@ if [ -d "$SERVERS_DIR" ]; then
       for lf in wine.log wine.log.1 wine.log.2 wine.log.3 wine.log.4; do
         add_log_tailed "$slog/$lf" 10000000 "servers/$sid/logs/$lf"
       done
-      for lf in hold.log wineserver.log gamemode.log effective-env.txt d9mt-debug.log mullion.log mullion.prev.log; do
+      for lf in hold.log wineserver.log gamemode.log launcher.log wine-shim.log effective-env.txt d9mt-debug.log mullion.log mullion.prev.log; do
         add_log_tailed "$slog/$lf" 5000000 "servers/$sid/logs/$lf"
       done
       for lf in "$slog"/*_d3d12.log "$slog"/*_dxgi.log "$slog"/*.flight; do

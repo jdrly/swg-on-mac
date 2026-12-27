@@ -33,6 +33,11 @@ architecture of [SWTOR on Mac](https://github.com/jdrly/swtor-on-mac):
   Windows installer or link an existing game folder (including an SWGL on Mac install) without
   moving or modifying it
   ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
+- **One-click migration from SWGL on Mac:** SWG on Mac finds an existing SWGL on Mac install and
+  copies its game files and settings into a server instance of its own. The SWGL on Mac install stays
+  unchanged, and players sign in once in the launcher. Launchers that are a Java program inside an
+  `.exe`, like SWG Legends', run in a native Java 8 with JavaFX, downloaded the first time one starts
+  ([ADR 0006](docs/adr/0006-swgl-migration-and-jar-launcher-runtime.md)).
 - **Both d9mt and Mullion graphics drivers:** SWG servers span DirectX 9 and DirectX 12 clients.
   SWG on Mac translates Direct3D 9 to Metal with [d9mt](https://github.com/jdrly/d9mt) and
   Direct3D 10/11/12 to Metal with [Mullion](https://github.com/jdrly/mullion), keeping both

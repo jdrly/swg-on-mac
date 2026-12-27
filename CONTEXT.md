@@ -37,7 +37,8 @@ optional direct game client) entry point, per-server settings and isolated shade
 
 **Game folder**
 The directory holding an SWG server's game files, exposed inside its Wine prefix as drive `S:\`. A
-*managed game folder* lives inside SWG on Mac's server instance directory (`Run Installer`); a
+*managed game folder* lives inside SWG on Mac's server instance directory (`Run Installer`,
+*SWGL on Mac migration*); a
 *linked game folder* is an external directory owned by the player or another app such as SWGL on Mac
 (`Link Existing Folder`) that SWG on Mac never moves, copies or deletes
 ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
@@ -58,6 +59,17 @@ The onboarding flow that creates a new server instance backed by an existing ext
 (including an SWGL on Mac `Game` folder) without moving, copying or modifying the original install
 ([ADR 0004](docs/adr/0004-server-instance-model-and-on-disk-layout.md)).
 _Avoid_: "import" when it implies copying or moving game files.
+
+**SWGL on Mac migration**
+The one-click flow (`swg.sh migrate-swgl`) that copies an existing SWGL on Mac game folder and its
+settings into a new managed server instance and leaves the SWGL on Mac install unchanged
+([ADR 0006](docs/adr/0006-swgl-migration-and-jar-launcher-runtime.md)).
+_Avoid_: "link", which shares the original folder, and "move".
+
+**JAR launcher**
+A server launcher that is a Java program (JAR) inside an `.exe`, without a Windows Java runtime beside
+it, such as SWG Legends' `SWGLegendsLauncher.exe`. It runs in native Java instead of Wine, and starts
+the game client in Wine ([ADR 0006](docs/adr/0006-swgl-migration-and-jar-launcher-runtime.md)).
 
 ## SWG on Mac's side
 
@@ -113,6 +125,10 @@ Microsoft's Direct3D 9 helper library (such as `d3dx9_31.dll`), required by Dire
 to compile HLSL shaders that Wine's builtin rejects. Downloaded on demand from Microsoft /
 winetricks mirror at runtime rather than redistributed in the app, as in SWGL on Mac.
 
+**Java runtime**
+Azul Zulu 8 with JavaFX for Apple Silicon, downloaded on demand into `engines/` for JAR launchers and
+shared by all server instances ([ADR 0006](docs/adr/0006-swgl-migration-and-jar-launcher-runtime.md)).
+
 **Game Mode bundle**
 `Star Wars Galaxies.app`, a minimal bundle with `LSSupportsGameMode` assembled at run time around the
 engine loader so macOS activates Game Mode for the game client (inherited from SWGL on Mac and SWTOR
@@ -156,7 +172,7 @@ _Avoid_: "update server".
 ## Open
 
 - Server launcher runtime requirements (for example WebView2 for Tauri launchers like Infinity
-  Launcher, or JavaFX for SWG Legends) and anti-cheat compatibility (for example Infinity's
+  Launcher) and anti-cheat compatibility (for example Infinity's
   `sentinel-injector.exe` / `sentinel_anticheat.dll`).
 - Performance and compatibility of 32-bit SWG clients on FEX WoW64 (`xtajit.dll`), compared to
   Rosetta with `x87sidecar`
